@@ -86,25 +86,35 @@ object RuntimeEngine {
     }
 
     /**
-     * Patches blocked ARM64 Linux syscalls (clone3 = 435, faccessat2 = 439, rseq = 293)
-     * in host glibc & box64 to return -ENOSYS (-38) instead of triggering Android Seccomp SIGSYS (159).
+     * Exact port of runtime/scripts/glibc-android-seccomp.mjs + extra Android-blocked syscalls.
+     * Rewrites `svc #0` within 32 bytes (8 instructions) after `mov x8, #<nr>` to `mov x0, #-38` (-ENOSYS).
      */
-    private fun patchHostSeccompSyscalls(runtimeRoot: File): Int {
+    private fun patchHostSeccompSyscalls(runtimeRoot: File): String {
         val targets = listOf(
             File(runtimeRoot, "host/libc.so.6"),
-            File(runtimeRoot, "host/box64"),
-            File(runtimeRoot, "host/ld-linux-aarch64.so.1")
+            File(runtimeRoot, "host/ld-linux-aarch64.so.1"),
+            File(runtimeRoot, "host/box64")
         )
-        // ARM64 instructions (little-endian):
-        // mov x8, #435 (clone3)     -> 0xd2803668
-        // mov x8, #439 (faccessat2) -> 0xd28036e8
-        // mov x8, #293 (rseq)       -> 0xd28024a8
-        // svc #0                    -> 0xd4000001
-        // mov x0, #-38 (-ENOSYS)    -> 0x928004a0
-        val blockedMovs = setOf(0xd2803668.toInt(), 0xd28036e8.toInt(), 0xd28024a8.toInt())
+        // ARM64 `mov x8, #imm16` = 0xd2800008 | (imm16 << 5)
+        // 92  (personality)    -> 0xd2800b88
+        // 293 (rseq)           -> 0xd28024a8
+        // 425 (io_uring_setup) -> 0xd2803528
+        // 434 (pidfd_open)     -> 0xd2803648
+        // 435 (clone3)         -> 0xd2803668
+        // 437 (openat2)        -> 0xd28036a8
+        // 439 (faccessat2)     -> 0xd28036e8
+        val blockedMovs = setOf(
+            0xd2800b88.toInt(),
+            0xd28024a8.toInt(),
+            0xd2803528.toInt(),
+            0xd2803648.toInt(),
+            0xd2803668.toInt(),
+            0xd28036a8.toInt(),
+            0xd28036e8.toInt()
+        )
         val svc0 = 0xd4000001.toInt()
         val movX0NegEnosys = 0x928004a0.toInt()
-        var totalPatched = 0
+        val report = mutableListOf<String>()
 
         for (file in targets) {
             if (!file.exists() || !file.isFile) continue
@@ -117,28 +127,26 @@ object RuntimeEngine {
                 for (i in 0 until wordCount) {
                     val insn = buf.getInt(i * 4)
                     if (insn in blockedMovs) {
-                        val maxLookahead = minOf(wordCount - 1, i + 10)
-                        for (j in (i + 1)..maxLookahead) {
-                            val nextInsn = buf.getInt(j * 4)
-                            if (nextInsn == svc0) {
+                        val maxWord = minOf(wordCount - 1, i + 8) // 32 bytes lookahead
+                        for (j in (i + 1)..maxWord) {
+                            if (buf.getInt(j * 4) == svc0) {
                                 buf.putInt(j * 4, movX0NegEnosys)
                                 patched++
                                 break
                             }
-                            // Stop if x8 is overwritten by another movz/movn
-                            if ((nextInsn and 0x7f80001f) == 0x52800008) break
                         }
                     }
                 }
                 if (patched > 0) {
                     file.writeBytes(bytes)
                     file.setExecutable(true, false)
-                    totalPatched += patched
+                    report.add("${file.name}=$patched")
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                report.add("${file.name}=ERR(${e.message})")
             }
         }
-        return totalPatched
+        return if (report.isEmpty()) "0" else report.joinToString(", ")
     }
 
     private fun ensureRuntimeLinks(runtimeRoot: File) {
@@ -187,7 +195,7 @@ object RuntimeEngine {
         stopGame()
         val runtimeRoot = getRuntimeDir(context)
         ensureRuntimeLinks(runtimeRoot)
-        val patchedCount = patchHostSeccompSyscalls(runtimeRoot)
+        val patchSummary = patchHostSeccompSyscalls(runtimeRoot)
 
         val box64Bin = File(runtimeRoot, "host/box64")
         val shadps4Bin = File(runtimeRoot, "bin/shadps4")
@@ -225,9 +233,7 @@ object RuntimeEngine {
 
         Thread {
             try {
-                if (patchedCount > 0) {
-                    onLog("[GGPS4] Patched $patchedCount Android seccomp syscall sites in host runtime.")
-                }
+                onLog("[GGPS4] Seccomp patcher: $patchSummary")
                 onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Box64...")
                 onLog("[EXEC] ${cmd.joinToString(" ")}")
                 val pb = ProcessBuilder(cmd)
