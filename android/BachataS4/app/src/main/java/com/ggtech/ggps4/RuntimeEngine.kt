@@ -7,6 +7,8 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.ZipInputStream
 
 object RuntimeEngine {
@@ -69,6 +71,7 @@ object RuntimeEngine {
             }
         }
         ensureRuntimeLinks(targetDir)
+        patchHostSeccompSyscalls(targetDir)
         onProgress("Runtime ready.")
     }
 
@@ -80,6 +83,62 @@ object RuntimeEngine {
         val input = context.contentResolver.openInputStream(zipUri)
             ?: throw IllegalStateException("Cannot open selected runtime.zip")
         installRuntimeFromStream(context, input, onProgress).getOrThrow()
+    }
+
+    /**
+     * Patches blocked ARM64 Linux syscalls (clone3 = 435, faccessat2 = 439, rseq = 293)
+     * in host glibc & box64 to return -ENOSYS (-38) instead of triggering Android Seccomp SIGSYS (159).
+     */
+    private fun patchHostSeccompSyscalls(runtimeRoot: File): Int {
+        val targets = listOf(
+            File(runtimeRoot, "host/libc.so.6"),
+            File(runtimeRoot, "host/box64"),
+            File(runtimeRoot, "host/ld-linux-aarch64.so.1")
+        )
+        // ARM64 instructions (little-endian):
+        // mov x8, #435 (clone3)     -> 0xd2803668
+        // mov x8, #439 (faccessat2) -> 0xd28036e8
+        // mov x8, #293 (rseq)       -> 0xd28024a8
+        // svc #0                    -> 0xd4000001
+        // mov x0, #-38 (-ENOSYS)    -> 0x928004a0
+        val blockedMovs = setOf(0xd2803668.toInt(), 0xd28036e8.toInt(), 0xd28024a8.toInt())
+        val svc0 = 0xd4000001.toInt()
+        val movX0NegEnosys = 0x928004a0.toInt()
+        var totalPatched = 0
+
+        for (file in targets) {
+            if (!file.exists() || !file.isFile) continue
+            try {
+                val bytes = file.readBytes()
+                val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                val wordCount = bytes.size / 4
+                var patched = 0
+
+                for (i in 0 until wordCount) {
+                    val insn = buf.getInt(i * 4)
+                    if (insn in blockedMovs) {
+                        val maxLookahead = minOf(wordCount - 1, i + 10)
+                        for (j in (i + 1)..maxLookahead) {
+                            val nextInsn = buf.getInt(j * 4)
+                            if (nextInsn == svc0) {
+                                buf.putInt(j * 4, movX0NegEnosys)
+                                patched++
+                                break
+                            }
+                            // Stop if x8 is overwritten by another movz/movn
+                            if ((nextInsn and 0x7f80001f) == 0x52800008) break
+                        }
+                    }
+                }
+                if (patched > 0) {
+                    file.writeBytes(bytes)
+                    file.setExecutable(true, false)
+                    totalPatched += patched
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return totalPatched
     }
 
     private fun ensureRuntimeLinks(runtimeRoot: File) {
@@ -128,6 +187,7 @@ object RuntimeEngine {
         stopGame()
         val runtimeRoot = getRuntimeDir(context)
         ensureRuntimeLinks(runtimeRoot)
+        val patchedCount = patchHostSeccompSyscalls(runtimeRoot)
 
         val box64Bin = File(runtimeRoot, "host/box64")
         val shadps4Bin = File(runtimeRoot, "bin/shadps4")
@@ -165,6 +225,9 @@ object RuntimeEngine {
 
         Thread {
             try {
+                if (patchedCount > 0) {
+                    onLog("[GGPS4] Patched $patchedCount Android seccomp syscall sites in host runtime.")
+                }
                 onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Box64...")
                 onLog("[EXEC] ${cmd.joinToString(" ")}")
                 val pb = ProcessBuilder(cmd)
@@ -178,6 +241,7 @@ object RuntimeEngine {
                 env["BOX64_LD_LIBRARY_PATH"] = x64LibDirs
                 env["BOX64_PATH"] = File(runtimeRoot, "bin").absolutePath
                 env["BOX64_LOG"] = "1"
+                env["BOX64_NOBANNER"] = "0"
                 env["BOX64_DYNAREC"] = "1"
                 env["BOX64_DYNAREC_SAFEFLAGS"] = "1"
                 env["BOX64_DYNAREC_STRONGMEM"] = "1"
