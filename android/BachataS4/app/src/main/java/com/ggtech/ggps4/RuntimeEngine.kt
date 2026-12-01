@@ -6,6 +6,7 @@ import android.system.Os
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.zip.ZipInputStream
 
 object RuntimeEngine {
@@ -21,9 +22,9 @@ object RuntimeEngine {
         return File(root, "host/box64").exists() && File(root, "bin/shadps4").exists()
     }
 
-    fun importRuntimeZip(
+    fun installRuntimeFromStream(
         context: Context,
-        zipUri: Uri,
+        input: InputStream,
         onProgress: (String) -> Unit
     ) {
         val targetDir = getRuntimeDir(context)
@@ -32,8 +33,6 @@ object RuntimeEngine {
         targetDir.mkdirs()
 
         val symlinks = mutableListOf<Pair<File, String>>()
-        val input = context.contentResolver.openInputStream(zipUri)
-            ?: throw IllegalStateException("Cannot open selected runtime.zip")
 
         ZipInputStream(BufferedInputStream(input)).use { zis ->
             var entry = zis.nextEntry
@@ -73,12 +72,21 @@ object RuntimeEngine {
         onProgress("Runtime ready.")
     }
 
+    fun importRuntimeZip(
+        context: Context,
+        zipUri: Uri,
+        onProgress: (String) -> Unit
+    ) {
+        val input = context.contentResolver.openInputStream(zipUri)
+            ?: throw IllegalStateException("Cannot open selected runtime.zip")
+        installRuntimeFromStream(context, input, onProgress)
+    }
+
     private fun ensureRuntimeLinks(runtimeRoot: File) {
         val hostDir = File(runtimeRoot, "host")
         val libX64Dir = File(runtimeRoot, "lib/x86_64-linux-gnu")
         val lib64Dir = File(runtimeRoot, "lib64").apply { mkdirs() }
 
-        // Ensure critical ARM64 host symlinks exist
         val hostLinks = mapOf(
             "libX11.so.6" to "libX11.so.6.4.0",
             "libX11.so" to "libX11.so.6",
@@ -101,7 +109,6 @@ object RuntimeEngine {
             }
         }
 
-        // Ensure x86_64 dynamic linker & vulkan symlinks exist for Box64
         val ld64 = File(lib64Dir, "ld-linux-x86-64.so.2")
         if (!ld64.exists() && File(libX64Dir, "ld-linux-x86-64.so.2").exists()) {
             try { Os.symlink("../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", ld64.absolutePath) } catch (_: Exception) {}
