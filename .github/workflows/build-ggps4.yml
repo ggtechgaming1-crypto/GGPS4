@@ -2,13 +2,12 @@ name: Build GGPS4 Android APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build-apk:
-    runs-on: ubuntu-24.04
-
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout GGPS4 Repository
         uses: actions/checkout@v4
@@ -23,9 +22,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Install Native Host Loader (libbachata_host_loader.so)
         run: |
