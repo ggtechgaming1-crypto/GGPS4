@@ -26,7 +26,7 @@ object RuntimeEngine {
         context: Context,
         input: InputStream,
         onProgress: (String) -> Unit
-    ) {
+    ): Result<Unit> = runCatching {
         val targetDir = getRuntimeDir(context)
         onProgress("Cleaning old runtime files...")
         targetDir.deleteRecursively()
@@ -79,7 +79,7 @@ object RuntimeEngine {
     ) {
         val input = context.contentResolver.openInputStream(zipUri)
             ?: throw IllegalStateException("Cannot open selected runtime.zip")
-        installRuntimeFromStream(context, input, onProgress)
+        installRuntimeFromStream(context, input, onProgress).getOrThrow()
     }
 
     private fun ensureRuntimeLinks(runtimeRoot: File) {
