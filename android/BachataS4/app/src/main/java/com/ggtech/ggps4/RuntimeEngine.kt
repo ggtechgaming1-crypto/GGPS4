@@ -1,38 +1,47 @@
 package com.ggtech.ggps4
 
 import android.content.Context
+import android.net.Uri
 import android.system.Os
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
 
 object RuntimeEngine {
+
+    @Volatile
     private var activeProcess: Process? = null
 
-    fun getRuntimeDir(context: Context): File = File(context.filesDir, "ggps4-runtime")
+    fun getRuntimeDir(context: Context): File =
+        File(context.filesDir, "runtime").apply { mkdirs() }
 
     fun isRuntimeInstalled(context: Context): Boolean {
         val root = getRuntimeDir(context)
-        return File(root, "host/shadps4-arm64-fex").exists()
+        return File(root, "host/box64").exists() && File(root, "bin/shadps4").exists()
     }
 
-    fun installRuntimeFromStream(
+    fun importRuntimeZip(
         context: Context,
-        zipStream: java.io.InputStream,
+        zipUri: Uri,
         onProgress: (String) -> Unit
-    ): Result<Unit> = runCatching {
+    ) {
         val targetDir = getRuntimeDir(context)
-        if (targetDir.exists()) targetDir.deleteRecursively()
+        onProgress("Cleaning old runtime files...")
+        targetDir.deleteRecursively()
         targetDir.mkdirs()
 
         val symlinks = mutableListOf<Pair<File, String>>()
-        ZipInputStream(zipStream.buffered()).use { zis ->
+        val input = context.contentResolver.openInputStream(zipUri)
+            ?: throw IllegalStateException("Cannot open selected runtime.zip")
+
+        ZipInputStream(BufferedInputStream(input)).use { zis ->
             var entry = zis.nextEntry
             var count = 0
             while (entry != null) {
                 val outFile = File(targetDir, entry.name)
                 if (!outFile.canonicalPath.startsWith(targetDir.canonicalPath)) {
-                    throw SecurityException("Invalid zip entry: ${entry.name}")
+                    throw SecurityException("Invalid zip path: ${entry.name}")
                 }
                 if (entry.isDirectory) {
                     outFile.mkdirs()
@@ -60,7 +69,47 @@ object RuntimeEngine {
             } catch (_: Exception) {
             }
         }
+        ensureRuntimeLinks(targetDir)
         onProgress("Runtime ready.")
+    }
+
+    private fun ensureRuntimeLinks(runtimeRoot: File) {
+        val hostDir = File(runtimeRoot, "host")
+        val libX64Dir = File(runtimeRoot, "lib/x86_64-linux-gnu")
+        val lib64Dir = File(runtimeRoot, "lib64").apply { mkdirs() }
+
+        // Ensure critical ARM64 host symlinks exist
+        val hostLinks = mapOf(
+            "libX11.so.6" to "libX11.so.6.4.0",
+            "libX11.so" to "libX11.so.6",
+            "libXau.so.6" to "libXau.so.6.0.0",
+            "libXdmcp.so.6" to "libXdmcp.so.6.0.0",
+            "libXext.so.6" to "libXext.so.6.4.0",
+            "libXfixes.so.3" to "libXfixes.so.3.1.0",
+            "libXi.so.6" to "libXi.so.6.1.0",
+            "libXrandr.so.2" to "libXrandr.so.2.2.0",
+            "libXrender.so.1" to "libXrender.so.1.3.0",
+            "libXcursor.so.1" to "libXcursor.so.1.0.2",
+            "libXss.so.1" to "libXss.so.1.0.0",
+            "libX11-xcb.so.1" to "libX11-xcb.so.1.0.0"
+        )
+        for ((linkName, targetName) in hostLinks) {
+            val link = File(hostDir, linkName)
+            val target = File(hostDir, targetName)
+            if (!link.exists() && target.exists()) {
+                try { Os.symlink(targetName, link.absolutePath) } catch (_: Exception) {}
+            }
+        }
+
+        // Ensure x86_64 dynamic linker & vulkan symlinks exist for Box64
+        val ld64 = File(lib64Dir, "ld-linux-x86-64.so.2")
+        if (!ld64.exists() && File(libX64Dir, "ld-linux-x86-64.so.2").exists()) {
+            try { Os.symlink("../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", ld64.absolutePath) } catch (_: Exception) {}
+        }
+        val vkSo = File(libX64Dir, "libvulkan.so.1")
+        if (!vkSo.exists() && File(libX64Dir, "libvulkan.so.1.4.350").exists()) {
+            try { Os.symlink("libvulkan.so.1.4.350", vkSo.absolutePath) } catch (_: Exception) {}
+        }
     }
 
     fun launchGame(
@@ -71,12 +120,15 @@ object RuntimeEngine {
     ) {
         stopGame()
         val runtimeRoot = getRuntimeDir(context)
-        val shadps4Bin = File(runtimeRoot, "host/shadps4-arm64-fex")
+        ensureRuntimeLinks(runtimeRoot)
+
+        val box64Bin = File(runtimeRoot, "host/box64")
+        val shadps4Bin = File(runtimeRoot, "bin/shadps4")
         val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
         val hostLoader = File(nativeLibDir, "libbachata_host_loader.so")
 
-        if (!shadps4Bin.exists()) {
-            onLog("[ERROR] Missing host/shadps4-arm64-fex. Import runtime.zip first.")
+        if (!box64Bin.exists() || !shadps4Bin.exists()) {
+            onLog("[ERROR] Missing host/box64 or bin/shadps4. Import runtime.zip first.")
             onExit(-1)
             return
         }
@@ -86,23 +138,27 @@ object RuntimeEngine {
             return
         }
 
-        val libPaths = listOf(
-            File(runtimeRoot, "host/lib").absolutePath,
-            File(runtimeRoot, "usr/lib/aarch64-linux-gnu").absolutePath,
-            File(runtimeRoot, "lib/aarch64-linux-gnu").absolutePath
+        box64Bin.setExecutable(true, false)
+        shadps4Bin.setExecutable(true, false)
+
+        val hostLibDir = File(runtimeRoot, "host").absolutePath
+        val x64LibDirs = listOf(
+            File(runtimeRoot, "lib/x86_64-linux-gnu").absolutePath,
+            File(runtimeRoot, "lib64").absolutePath
         ).joinToString(":")
 
         val cmd = listOf(
             hostLoader.absolutePath,
             "--library-path",
-            libPaths,
+            hostLibDir,
+            box64Bin.absolutePath,
             shadps4Bin.absolutePath,
             game.ebootFile.absolutePath
         )
 
         Thread {
             try {
-                onLog("[GGPS4] Booting ${game.title} (${game.titleId})...")
+                onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Box64...")
                 onLog("[EXEC] ${cmd.joinToString(" ")}")
                 val pb = ProcessBuilder(cmd)
                     .directory(runtimeRoot)
@@ -111,7 +167,18 @@ object RuntimeEngine {
                 env["HOME"] = runtimeRoot.absolutePath
                 env["GGPS4_RUNTIME_ROOT"] = runtimeRoot.absolutePath
                 env["XDG_RUNTIME_DIR"] = File(runtimeRoot, "tmp").apply { mkdirs() }.absolutePath
-                env["VK_ICD_FILENAMES"] = File(runtimeRoot, "host/share/vulkan/icd.d/vortek_icd.json").absolutePath
+                env["SSL_CERT_FILE"] = File(runtimeRoot, "etc/ssl/certs/ca-certificates.crt").absolutePath
+                env["BOX64_LD_LIBRARY_PATH"] = x64LibDirs
+                env["BOX64_PATH"] = File(runtimeRoot, "bin").absolutePath
+                env["BOX64_LOG"] = "1"
+                env["BOX64_DYNAREC"] = "1"
+                env["BOX64_DYNAREC_SAFEFLAGS"] = "1"
+                env["BOX64_DYNAREC_STRONGMEM"] = "1"
+                env["BOX64_VULKAN"] = "1"
+                val vortekIcd = File(runtimeRoot, "host/share/vulkan/icd.d/vortek_icd.json")
+                if (vortekIcd.exists()) {
+                    env["VK_ICD_FILENAMES"] = vortekIcd.absolutePath
+                }
 
                 val proc = pb.start()
                 activeProcess = proc
