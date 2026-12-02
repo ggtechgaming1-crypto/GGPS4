@@ -808,6 +808,29 @@ fun Ggps4Screen() {
 
                 // ==================== TAB 2: SETTINGS ====================
                 2 -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF332312))
+                            .border(1.dp, AccentGold, RoundedCornerShape(14.dp))
+                            .clickable { showGameSettings = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("⚙  Advanced Game Settings", color = AccentGold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(2.dp))
+                                Text("Runtime • Drivers (Turnip Pool) • CPU • Null GPU • Auto-Config", color = TextMuted, fontSize = 11.sp)
+                            }
+                            Text("›", color = AccentGold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
                     SectionLabel("GAMEPLAY & DISPLAY")
                     CrimsonToggleCard(
                         title = "Fullscreen Stretch",
