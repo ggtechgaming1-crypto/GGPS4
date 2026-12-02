@@ -58,40 +58,18 @@ object RuntimeEngine {
             File(runtimeRoot, ".local/share/shadPS4/config.toml"),
             File(runtimeRoot, "user/config.toml")
         )
-        val defaultToml = """
-            [General]
-            logFilter = ""
-            logType = "sync"
-            isPS4Pro = false
-            showSplash = false
-            sideTrophy = "right"
-
-            [GPU]
-            screenWidth = $width
-            screenHeight = $height
-            nullGpu = false
-            copyGPUBuffers = false
-            vblankDivider = 1
-
-            [Vulkan]
-            gpuId = -1
-            validation = false
-            validationGpu = false
-            rdocEnable = false
-            crashDiagnostics = false
-        """.trimIndent() + "\n"
-
         for (cfg in targets) {
             try {
-                cfg.parentFile?.mkdirs()
-                if (!cfg.exists()) {
-                    cfg.writeText(defaultToml)
-                } else {
-                    var txt = cfg.readText()
-                    txt = Regex("""(?m)^screenWidth\s*=\s*\d+""").replace(txt, "screenWidth = $width")
-                    txt = Regex("""(?m)^screenHeight\s*=\s*\d+""").replace(txt, "screenHeight = $height")
-                    cfg.writeText(txt)
+                if (!cfg.exists()) continue
+                val lines = cfg.readLines()
+                if (lines.size < 25) {
+                    cfg.delete()
+                    continue
                 }
+                var txt = cfg.readText()
+                txt = Regex("""(?m)^screenWidth\s*=\s*\d+""").replace(txt, "screenWidth = $width")
+                txt = Regex("""(?m)^screenHeight\s*=\s*\d+""").replace(txt, "screenHeight = $height")
+                cfg.writeText(txt)
             } catch (_: Exception) {}
         }
     }
@@ -355,6 +333,10 @@ object RuntimeEngine {
         if (!vkSo.exists() && File(libX64Dir, "libvulkan.so.1.4.350").exists()) {
             try { Os.symlink("libvulkan.so.1.4.350", vkSo.absolutePath) } catch (_: Exception) {}
         }
+        val binDir = File(runtimeRoot, "bin").apply { mkdirs() }
+        val zenityShim = File(binDir, "zenity")
+        zenityShim.writeText("#!/system/bin/sh\necho \"[shadPS4-Dialog] $@\" >&2\nexit 0\n")
+        zenityShim.setExecutable(true, false)
         installBundledVortekClient(context, runtimeRoot)
     }
 
@@ -448,7 +430,9 @@ object RuntimeEngine {
                 env["XDG_RUNTIME_DIR"] = File(runtimeRoot, "tmp").apply { mkdirs() }.absolutePath
                 env["SSL_CERT_FILE"] = File(runtimeRoot, "etc/ssl/certs/ca-certificates.crt").absolutePath
                 env["BOX64_LD_LIBRARY_PATH"] = x64LibDirs
-                env["BOX64_PATH"] = File(runtimeRoot, "bin").absolutePath
+                val runtimeBinPath = File(runtimeRoot, "bin").absolutePath
+                env["BOX64_PATH"] = runtimeBinPath
+                env["PATH"] = "$runtimeBinPath:${System.getenv("PATH") ?: "/system/bin"}"
                 env["BOX64_LOG"] = "1"
                 env["BOX64_NOBANNER"] = "0"
                 env["BOX64_DYNAREC"] = "1"
