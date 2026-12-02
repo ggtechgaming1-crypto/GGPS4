@@ -285,7 +285,7 @@ object RuntimeEngine {
                 "Updated shadPS4 (FIOS2 LLE+HLE ready)"
             } else {
                 val tmpBin = File(binDir, "shadps4.tmp")
-                context.assets.open("shadps4/shadps4.gz").use { raw ->
+                context.assets.open("shadps4/shadps4.zbin").use { raw ->
                     java.util.zip.GZIPInputStream(raw).use { gz ->
                         FileOutputStream(tmpBin).use { out ->
                             gz.copyTo(out, 65536)

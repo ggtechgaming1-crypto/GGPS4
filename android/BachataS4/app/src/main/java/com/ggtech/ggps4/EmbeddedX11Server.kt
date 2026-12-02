@@ -1,11 +1,20 @@
 package com.ggtech.ggps4
 
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import org.bachatas4.xserver.xconnector.UnixSocketConfig
 import org.bachatas4.xserver.xconnector.XConnectorEpoll
 import org.bachatas4.xserver.xserver.ScreenInfo
 import org.bachatas4.xserver.xserver.XClientConnectionHandler
 import org.bachatas4.xserver.xserver.XClientRequestHandler
 import org.bachatas4.xserver.xserver.XServer
+import java.io.Closeable
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 
 class EmbeddedX11Server(
     private val width: Int,
@@ -18,16 +27,27 @@ class EmbeddedX11Server(
     @Volatile
     private var xServer: XServer? = null
 
+    @Volatile
+    private var tcpServer: ServerSocket? = null
+
+    @Volatile
+    private var running = false
+
+    private val activeClosables = CopyOnWriteArrayList<Closeable>()
+
     fun start(): String {
         stop()
-        val displayCandidates = listOf(7, 8, 9, 10)
+        val displayCandidates = listOf(7, 8, 9, 10, 11)
         var lastError: Throwable? = null
 
         for (displayNum in displayCandidates) {
+            var conn: XConnectorEpoll? = null
+            var srvSock: ServerSocket? = null
             try {
+                val abstractPath = "/tmp/.X11-unix/X$displayNum"
                 val server = XServer(ScreenInfo(width, height))
-                val socketConfig = UnixSocketConfig.createAbstract("/tmp/.X11-unix/X$displayNum")
-                val conn = XConnectorEpoll(
+                val socketConfig = UnixSocketConfig.createAbstract(abstractPath)
+                conn = XConnectorEpoll(
                     socketConfig,
                     XClientConnectionHandler(server),
                     XClientRequestHandler()
@@ -37,13 +57,24 @@ class EmbeddedX11Server(
                 conn.setInitialOutputBufferCapacity(262144)
                 conn.setMultithreadedClients(false)
                 conn.start()
+
+                val tcpPort = 6000 + displayNum
+                srvSock = ServerSocket(tcpPort, 16, InetAddress.getByName("127.0.0.1"))
+
                 xServer = server
                 connector = conn
-                val displayStr = ":$displayNum"
-                onLog("[GGPS4] Inbuilt X11 Server started on DISPLAY=$displayStr (${width}x${height})")
+                tcpServer = srvSock
+                running = true
+
+                startTcpBridgeLoop(srvSock, abstractPath, tcpPort)
+
+                val displayStr = "127.0.0.1:$displayNum"
+                onLog("[GGPS4] Inbuilt X11 Server ready on DISPLAY=$displayStr (TCP $tcpPort -> $abstractPath, ${width}x${height})")
                 return displayStr
             } catch (t: Throwable) {
                 lastError = t
+                try { srvSock?.close() } catch (_: Throwable) {}
+                try { conn?.destroy() } catch (_: Throwable) {}
             }
         }
 
@@ -51,13 +82,82 @@ class EmbeddedX11Server(
         return "127.0.0.1:0"
     }
 
-    fun stop() {
-        try {
-            connector?.destroy()
-        } catch (_: Throwable) {
-        } finally {
-            connector = null
-            xServer = null
+    private fun startTcpBridgeLoop(srvSock: ServerSocket, abstractPath: String, tcpPort: Int) {
+        Thread({
+            while (running && !srvSock.isClosed) {
+                val tcpClient: Socket = try {
+                    srvSock.accept()
+                } catch (_: Throwable) {
+                    break
+                }
+                Thread({
+                    bridgeClient(tcpClient, abstractPath, tcpPort)
+                }, "GGPS4-X11-Bridge").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }, "GGPS4-X11-Accept").apply {
+            isDaemon = true
+            start()
         }
+    }
+
+    private fun bridgeClient(tcpClient: Socket, abstractPath: String, tcpPort: Int) {
+        val localClient = LocalSocket()
+        activeClosables.add(tcpClient)
+        activeClosables.add(localClient)
+        try {
+            tcpClient.tcpNoDelay = true
+            localClient.connect(LocalSocketAddress(abstractPath, LocalSocketAddress.Namespace.ABSTRACT))
+            onLog("[GGPS4-X11] Client connected via inbuilt TCP 127.0.0.1:$tcpPort")
+
+            val t1 = Thread({
+                pipeStream(tcpClient.getInputStream(), localClient.outputStream)
+                try { localClient.shutdownOutput() } catch (_: Throwable) {}
+            }, "GGPS4-X11-T2U").apply {
+                isDaemon = true
+                start()
+            }
+
+            pipeStream(localClient.inputStream, tcpClient.getOutputStream())
+            try { tcpClient.shutdownOutput() } catch (_: Throwable) {}
+            try { t1.join(500) } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            if (running) {
+                onLog("[GGPS4-X11] Bridge error: ${t.message}")
+            }
+        } finally {
+            activeClosables.remove(tcpClient)
+            activeClosables.remove(localClient)
+            try { tcpClient.close() } catch (_: Throwable) {}
+            try { localClient.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun pipeStream(input: InputStream, output: OutputStream) {
+        val buf = ByteArray(32768)
+        try {
+            while (running) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                output.write(buf, 0, n)
+                output.flush()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun stop() {
+        running = false
+        try { tcpServer?.close() } catch (_: Throwable) {}
+        tcpServer = null
+        for (c in activeClosables) {
+            try { c.close() } catch (_: Throwable) {}
+        }
+        activeClosables.clear()
+        try { connector?.destroy() } catch (_: Throwable) {}
+        connector = null
+        xServer = null
     }
 }

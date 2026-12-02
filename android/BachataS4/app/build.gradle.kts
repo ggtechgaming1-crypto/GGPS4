@@ -45,6 +45,10 @@ android {
         compose = true
     }
 
+    androidResources {
+        noCompress += listOf("zbin", "sha256", "so")
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
