@@ -246,6 +246,7 @@ jobs:
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-31
           cmake --build build-winlator
+          cp -v build-winlator/libbachata_xserver.so "$JNILIBS/libbachata_xserver.so"
           cp -v build-winlator/libbachata_xserver.so "$JNILIBS/libwinlator.so"
           patchelf --set-soname libwinlator.so "$JNILIBS/libwinlator.so" || true
 
@@ -259,7 +260,15 @@ jobs:
           cp -v build-vortek/libvortekrenderer.so "$JNILIBS/libvortekrenderer.so"
           ls -lh "$JNILIBS/"
 
+      - name: Cache Compiled x86_64 shadPS4 Binary
+        id: cache-shadps4
+        uses: actions/cache@v4
+        with:
+          path: android/BachataS4/app/src/main/assets/shadps4
+          key: shadps4-x64-${{ hashFiles('src/**', 'CMakeLists.txt', 'runtime/patches/**') }}
+
       - name: Build Updated x86_64 shadPS4 (FIOS2 LLE + Async HLE)
+        if: steps.cache-shadps4.outputs.cache-hit != 'true'
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true update -qq
           sudo apt-get -o Acquire::ForceIPv4=true install -y -qq             clang lld pkg-config nasm yasm             libx11-dev libxext-dev libxkbcommon-dev libudev-dev uuid-dev             libasound2-dev libpulse-dev libdbus-1-dev libdrm-dev libgbm-dev             libgl-dev libusb-1.0-0-dev zlib1g-dev
@@ -282,6 +291,22 @@ jobs:
           gzip -9 -c /tmp/build-shadps4-x64/shadps4 > android/BachataS4/app/src/main/assets/shadps4/shadps4.gz
           sha256sum /tmp/build-shadps4-x64/shadps4 | awk '{print $1}' > android/BachataS4/app/src/main/assets/shadps4/shadps4.sha256
           ls -lh android/BachataS4/app/src/main/assets/shadps4/
+
+      - name: Generate CriticalNative Compile-Only Stub
+        run: |
+          mkdir -p /tmp/cn-stub/dalvik/annotation/optimization android/BachataS4/app/compile-libs
+          cat << 'STUBEOF' > /tmp/cn-stub/dalvik/annotation/optimization/CriticalNative.java
+          package dalvik.annotation.optimization;
+          import java.lang.annotation.ElementType;
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+          import java.lang.annotation.Target;
+          @Retention(RetentionPolicy.CLASS)
+          @Target(ElementType.METHOD)
+          public @interface CriticalNative {}
+          STUBEOF
+          javac /tmp/cn-stub/dalvik/annotation/optimization/CriticalNative.java
+          jar cf android/BachataS4/app/compile-libs/critical-native-stub.jar -C /tmp/cn-stub dalvik/annotation/optimization/CriticalNative.class
 
       - name: Generate Gradle Wrapper & Build GGPS4 APK
         working-directory: android/BachataS4

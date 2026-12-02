@@ -105,6 +105,7 @@ fun Ggps4Screen() {
     var fullscreenStretch by remember { mutableStateOf(prefs.getBoolean("fullscreen_stretch", false)) }
     var onScreenControls by remember { mutableStateOf(prefs.getBoolean("on_screen_controls", true)) }
     var showHudOverlay by remember { mutableStateOf(prefs.getBoolean("show_hud", true)) }
+    var showLogsFullscreen by remember { mutableStateOf(prefs.getBoolean("show_logs_fullscreen", false)) }
     var controllerStyle by remember { mutableStateOf(prefs.getString("controller_style", "Actions") ?: "Actions") }
     var patch60Fps by remember { mutableStateOf(prefs.getBoolean("patch_60fps", true)) }
     var patchSkipIntro by remember { mutableStateOf(prefs.getBoolean("patch_skip_intro", true)) }
@@ -200,7 +201,7 @@ fun Ggps4Screen() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
@@ -215,27 +216,52 @@ fun Ggps4Screen() {
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Button(
-                        onClick = {
-                            RuntimeEngine.stopGame()
-                            currentFrame = null
-                            activeGame = null
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentCrimson),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Stop & Exit", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (showLogsFullscreen) AccentCrimson else CardElevated)
+                                .border(1.dp, if (showLogsFullscreen) AccentGold else BorderGold, RoundedCornerShape(16.dp))
+                                .clickable {
+                                    showLogsFullscreen = !showLogsFullscreen
+                                    prefs.edit().putBoolean("show_logs_fullscreen", showLogsFullscreen).apply()
+                                }
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = if (showLogsFullscreen) "Logs: ON" else "Logs: OFF",
+                                color = if (showLogsFullscreen) Color.White else AccentGold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                RuntimeEngine.stopGame()
+                                currentFrame = null
+                                activeGame = null
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentCrimson),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("Stop & Exit", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Main Vulkan Display Viewport
+                // Main Vulkan Display Viewport + Optional Fullscreen Logs Overlay
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.68f)
+                        .weight(1f)
                         .background(Color.Black, RoundedCornerShape(10.dp))
                         .border(1.dp, BorderGold, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
@@ -265,7 +291,7 @@ fun Ggps4Screen() {
                         }
                     }
 
-                    if (showHudOverlay) {
+                    if (showHudOverlay && !showLogsFullscreen) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -282,30 +308,27 @@ fun Ggps4Screen() {
                             )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Live Runtime Console Logs
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(0.32f)
-                        .fillMaxWidth()
-                        .background(Color(0xFF0D0406), RoundedCornerShape(8.dp))
-                        .border(1.dp, BorderGold, RoundedCornerShape(8.dp))
-                        .padding(8.dp)
-                ) {
-                    items(logs) { line ->
-                        Text(
-                            text = line,
-                            color = when {
-                                line.contains("ERROR") || line.contains("FATAL") || line.contains("Failed") -> Color(0xFFF87171)
-                                line.contains("WARN") || line.contains("Dialog") -> AccentGold
-                                else -> Color(0xFF4ADE80)
-                            },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp
-                        )
+                    if (showLogsFullscreen) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xF50D0406), RoundedCornerShape(10.dp))
+                                .padding(10.dp)
+                        ) {
+                            items(logs) { line ->
+                                Text(
+                                    text = line,
+                                    color = when {
+                                        line.contains("ERROR") || line.contains("FATAL") || line.contains("Failed") -> Color(0xFFF87171)
+                                        line.contains("WARN") || line.contains("Dialog") -> AccentGold
+                                        else -> Color(0xFF4ADE80)
+                                    },
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -796,6 +819,18 @@ fun Ggps4Screen() {
                         onCheckedChange = {
                             showHudOverlay = it
                             prefs.edit().putBoolean("show_hud", it).apply()
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    CrimsonToggleCard(
+                        title = "Live Runtime Logs (Fullscreen)",
+                        subtitle = "On: Logs cover full screen • Off: Hide logs completely",
+                        checked = showLogsFullscreen,
+                        onCheckedChange = {
+                            showLogsFullscreen = it
+                            prefs.edit().putBoolean("show_logs_fullscreen", it).apply()
                         }
                     )
 

@@ -35,6 +35,12 @@ android {
         jvmTarget = "17"
     }
 
+    sourceSets {
+        getByName("main") {
+            java.srcDirs("src/main/java", "../../../externals/bachata-xserver/java")
+        }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -49,6 +55,8 @@ android {
 dependencies {
     implementation(project(":core:runtime"))
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.collection:collection:1.4.5")
+    compileOnly(fileTree(mapOf("dir" to "compile-libs", "include" to listOf("*.jar"))))
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation(platform("androidx.compose:compose-bom:2024.11.00"))

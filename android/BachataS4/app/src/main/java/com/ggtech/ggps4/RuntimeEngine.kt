@@ -22,6 +22,9 @@ object RuntimeEngine {
     @Volatile
     private var vortekServer: VortekRendererComponent? = null
 
+    @Volatile
+    private var embeddedX11: EmbeddedX11Server? = null
+
     fun getRuntimeDir(context: Context): File =
         File(context.filesDir, "runtime").apply { mkdirs() }
 
@@ -410,6 +413,9 @@ object RuntimeEngine {
         val res = getSavedResolution(context)
         applyResolutionToShadPs4Config(runtimeRoot, res.width, res.height)
         onLog("[GGPS4] Target Resolution: ${res.label} (${res.width}x${res.height})")
+        val x11Server = EmbeddedX11Server(res.width, res.height, onLog)
+        val x11Display = x11Server.start()
+        embeddedX11 = x11Server
         val socketFile = File(context.filesDir, "vortek.sock")
         val renderer = VortekRendererComponent(
             socketFile = socketFile,
@@ -499,7 +505,7 @@ object RuntimeEngine {
                 env["BOX64_DYNAREC_CALLRET"] = "0"
                 env["BOX64_DYNAREC_FORWARD"] = "128"
                 env["BOX64_VULKAN"] = "1"
-                env["DISPLAY"] = "127.0.0.1:0"
+                env["DISPLAY"] = x11Display
                 env["SDL_VIDEODRIVER"] = "x11"
                 env["XDG_SESSION_TYPE"] = "x11"
                 env["BACHATA_VORTEK_SOCKET"] = socketFile.absolutePath
@@ -538,6 +544,8 @@ object RuntimeEngine {
         activeProcess?.destroyForcibly()
         activeProcess = null
         vortekServer?.stop()
+        try { embeddedX11?.stop() } catch (_: Exception) {}
+        embeddedX11 = null
         vortekServer = null
     }
 }
