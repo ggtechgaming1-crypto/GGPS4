@@ -808,6 +808,40 @@ fun Ggps4Screen() {
 
                 // ==================== TAB 2: SETTINGS ====================
                 2 -> {
+                    val exitDiagText = remember {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                            val list = am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
+                            if (list.isEmpty()) "No previous exit recorded yet"
+                            else list.joinToString("\n") { info ->
+                                val rName = when (info.reason) {
+                                    2 -> "SIGNALED"
+                                    3 -> "LOW_MEMORY (OOM)"
+                                    4 -> "CRASH_JAVA"
+                                    5 -> "CRASH_NATIVE (.so)"
+                                    6 -> "ANR"
+                                    10 -> "USER_REQUESTED"
+                                    else -> "REASON_${info.reason}"
+                                }
+                                "• $rName | sig=${info.status} | RSS=${info.rss / 1024}MB | ${info.description ?: "no desc"}"
+                            }
+                        } else "Requires Android 11+"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF2A1418))
+                            .border(1.dp, Color(0xFFE53935), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Column {
+                            Text("LAST EXIT / CRASH DIAGNOSTIC", color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(exitDiagText, color = Color.White, fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
