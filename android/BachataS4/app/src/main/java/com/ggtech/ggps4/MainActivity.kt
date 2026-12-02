@@ -98,6 +98,27 @@ fun Ggps4Screen() {
     var selectedTab by remember { mutableIntStateOf(0) } // 0=HOME, 1=PATCHES, 2=SETTINGS, 3=ABOUT
     var selectedRes by remember { mutableStateOf(RuntimeEngine.getSavedResolution(context)) }
     var showFolderDialog by remember { mutableStateOf(false) }
+    var showGameSettings by remember { mutableStateOf(false) }
+    var turnipRefreshKey by remember { mutableIntStateOf(0) }
+    val poolTurnipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            Thread {
+                try {
+                    val rawName = uri.lastPathSegment?.substringAfterLast('/') ?: "TurnipDriver.zip"
+                    context.contentResolver.openInputStream(uri)?.use { inp ->
+                        GameConfigManager.importTurnipZipToPool(context, inp, rawName).getOrThrow()
+                    }
+                    activity?.runOnUiThread {
+                        turnipRefreshKey++
+                        turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: turnipName
+                        statusText = "Turnip driver imported"
+                    }
+                } catch (e: Exception) {
+                    activity?.runOnUiThread { statusText = "Import failed: ${e.message}" }
+                }
+            }.start()
+        }
+    }
 
     // Settings & Patches states
     var targetFps by remember { mutableStateOf(prefs.getString("target_fps", "60 FPS") ?: "60 FPS") }
@@ -925,6 +946,22 @@ fun Ggps4Screen() {
     }
 
     // Folder Edit Dialog
+    if (showGameSettings) {
+        GameSettingsOverlay(
+            context = context,
+            game = games.getOrNull(selectedGameIndex),
+            onImportTurnipClick = { poolTurnipPicker.launch(arrayOf("application/zip", "*/*")) },
+            turnipRefreshKey = turnipRefreshKey,
+            onClose = {
+                showGameSettings = false
+                driverMode = RuntimeEngine.getDriverMode(context)
+                turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "None Imported"
+                selectedRes = RuntimeEngine.getSavedResolution(context)
+            }
+        )
+        return
+    }
+
     if (showFolderDialog) {
         var tempPath by remember { mutableStateOf(gamesDirPath) }
         AlertDialog(

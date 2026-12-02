@@ -88,6 +88,7 @@ object RuntimeEngine {
     }
 
     fun getInstalledTurnipDriver(context: Context): File? {
+        GameConfigManager.getActiveTurnipFile(context)?.let { return it }
         val turnipDir = File(getRuntimeDir(context), "turnip")
         val so = turnipDir.listFiles()?.firstOrNull { it.name.endsWith(".so") && it.length() > 1024 }
         if (so != null) return so
@@ -499,11 +500,13 @@ object RuntimeEngine {
                 env["BOX64_LOG"] = "1"
                 env["BOX64_NOBANNER"] = "0"
                 env["BOX64_DYNAREC"] = "1"
-                env["BOX64_DYNAREC_SAFEFLAGS"] = "2"
-                env["BOX64_DYNAREC_STRONGMEM"] = "2"
-                env["BOX64_DYNAREC_BIGBLOCK"] = "0"
+                val gameCfg = GameConfigManager.loadConfig(context, game.titleId)
+                GameConfigManager.applyConfigToShadPs4(context, runtimeRoot, game.titleId)
+                env["BOX64_DYNAREC_SAFEFLAGS"] = gameCfg.box64SafeFlags.toString()
+                env["BOX64_DYNAREC_STRONGMEM"] = gameCfg.box64StrongMem.toString()
+                env["BOX64_DYNAREC_BIGBLOCK"] = gameCfg.box64BigBlock.toString()
                 env["BOX64_DYNAREC_CALLRET"] = "0"
-                env["BOX64_DYNAREC_FORWARD"] = "128"
+                env["BOX64_DYNAREC_FORWARD"] = gameCfg.box64Forward.toString()
                 env["BOX64_VULKAN"] = "1"
                 env["DISPLAY"] = x11Display
                 env["SDL_VIDEODRIVER"] = "x11"
