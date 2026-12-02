@@ -1,6 +1,7 @@
 package com.ggtech.ggps4
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +25,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -45,10 +49,17 @@ class MainActivity : ComponentActivity() {
 fun Ggps4Screen() {
     val context = LocalContext.current
     var runtimeInstalled by remember { mutableStateOf(RuntimeEngine.isRuntimeInstalled(context)) }
-    var statusText by remember { mutableStateOf(if (runtimeInstalled) "Runtime Ready (ARM64 + FEX + Vulkan)" else "Runtime Missing — Import runtime.zip") }
+    var turnipName by remember { mutableStateOf(RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "Auto / System Vulkan") }
+    var statusText by remember {
+        mutableStateOf(
+            if (runtimeInstalled) "Runtime Ready | GPU: $turnipName"
+            else "Runtime Missing — Import runtime.zip"
+        )
+    }
     var gamesDirPath by remember { mutableStateOf("/storage/emulated/0/games") }
     var games by remember { mutableStateOf(SfoParser.scanGames(File(gamesDirPath))) }
     var activeGame by remember { mutableStateOf<Ps4Game?>(null) }
+    var currentFrame by remember { mutableStateOf<Bitmap?>(null) }
     val logs = remember { mutableStateListOf<String>() }
 
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -65,8 +76,26 @@ fun Ggps4Screen() {
         }
     }
 
+    val turnipPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            statusText = "Installing Turnip Gen8 driver..."
+            Thread {
+                val stream = context.contentResolver.openInputStream(uri)
+                if (stream != null) {
+                    val res = RuntimeEngine.installTurnipFromStream(context, stream) { msg -> statusText = msg }
+                    res.onSuccess { name ->
+                        turnipName = name
+                        statusText = "Turnip Ready: $name"
+                    }.onFailure { err ->
+                        statusText = "Turnip Error: ${err.message}"
+                    }
+                }
+            }.start()
+        }
+    }
+
     if (activeGame != null) {
-        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0E17)).padding(12.dp)) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0E17)).padding(10.dp)) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -74,16 +103,47 @@ fun Ggps4Screen() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "GGPS4 Core | ${activeGame!!.title} [${activeGame!!.titleId}]",
+                        text = "GGPS4 | ${activeGame!!.title} [${activeGame!!.titleId}]",
                         color = Color(0xFF38BDF8),
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 13.sp
                     )
                     Button(
-                        onClick = { RuntimeEngine.stopGame(); activeGame = null },
+                        onClick = {
+                            RuntimeEngine.stopGame()
+                            currentFrame = null
+                            activeGame = null
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
                     ) { Text("Stop & Exit", color = Color.White, fontSize = 12.sp) }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .background(Color.Black, RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val frame = currentFrame
+                    if (frame != null) {
+                        Image(
+                            bitmap = frame.asImageBitmap(),
+                            contentDescription = "PS4 Vulkan Display",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        Text(
+                            "Waiting for Vortek Vulkan Swapchain...",
+                            color = Color(0xFF64748B),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(6.dp))
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth()
@@ -100,7 +160,7 @@ fun Ggps4Screen() {
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -108,14 +168,14 @@ fun Ggps4Screen() {
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("◀", "▲", "▼", "▶").forEach { btn ->
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp).background(Color(0xFF1E293B), CircleShape)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(38.dp).background(Color(0xFF1E293B), CircleShape)) {
                                 Text(btn, color = Color.White, fontSize = 14.sp)
                             }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("□", "△", "✕", "○").forEach { btn ->
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp).background(Color(0xFF1E293B), CircleShape)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(38.dp).background(Color(0xFF1E293B), CircleShape)) {
                                 Text(btn, color = Color(0xFF38BDF8), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -132,22 +192,27 @@ fun Ggps4Screen() {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text("GGPS4 Emulator", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(statusText, color = if (runtimeInstalled) Color(0xFF4ADE80) else Color(0xFFFBBF24), fontSize = 12.sp)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
                         val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
                         intent.data = Uri.parse("package:${context.packageName}")
                         context.startActivity(intent)
                     } else {
+                        turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "Auto / System Vulkan"
                         games = SfoParser.scanGames(File(gamesDirPath))
+                        statusText = "Runtime Ready | GPU: $turnipName"
                     }
-                }) { Text("Storage / Refresh", fontSize = 12.sp) }
+                }) { Text("Refresh", fontSize = 11.sp) }
+                OutlinedButton(onClick = { turnipPicker.launch("application/zip") }) {
+                    Text("Turnip ZIP", fontSize = 11.sp)
+                }
                 Button(onClick = { zipPicker.launch("application/zip") }) {
-                    Text("Import runtime.zip", fontSize = 12.sp)
+                    Text("runtime.zip", fontSize = 11.sp)
                 }
             }
         }
@@ -170,8 +235,15 @@ fun Ggps4Screen() {
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable {
                             logs.clear()
+                            currentFrame = null
                             activeGame = game
-                            RuntimeEngine.launchGame(context, game, { line -> logs.add(line) }, {})
+                            RuntimeEngine.launchGame(
+                                context = context,
+                                game = game,
+                                onLog = { line -> logs.add(line) },
+                                onFrameReady = { bmp -> currentFrame = bmp },
+                                onExit = {}
+                            )
                         },
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B))
                     ) {

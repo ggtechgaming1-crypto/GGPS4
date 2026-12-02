@@ -1,0 +1,209 @@
+package com.winlator.xenvironment.components
+
+import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.hardware.HardwareBuffer
+import android.system.Os
+import android.system.OsConstants
+import android.system.UnixSocketAddress
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileDescriptor
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
+
+class VortekOptions {
+    @JvmField var exposedDeviceExtensions: Array<String>? = null
+    @JvmField var vkMaxVersion: Int = (1 shl 22) or (3 shl 12)
+    @JvmField var maxDeviceMemory: Short = 4096
+    @JvmField var imageCacheSize: Short = 256
+    @JvmField var resourceMemoryType: Byte = 0
+}
+
+class VortekRendererComponent(
+    private val socketFile: File,
+    private val nativeLibDir: String,
+    private val turnipDriverPath: String?,
+    private val surfaceWidth: Int = 1280,
+    private val surfaceHeight: Int = 720,
+    private val onLog: (String) -> Unit,
+    private val onFrameReady: (Bitmap) -> Unit
+) {
+    companion object {
+        private const val BACHATA_VORTEK_MAGIC = 0x4254564B
+        private const val REQUEST_CODE_CREATE_CONTEXT = 1
+        private const val REQUEST_CODE_SEND_EXTRA_DATA = 2
+        private const val REQUEST_CODE_BACHATA_HANDSHAKE = 3
+
+        var libsLoaded = false
+            private set
+        var loadError: String? = null
+            private set
+
+        init {
+            try {
+                System.loadLibrary("adrenotools")
+                System.loadLibrary("winlator")
+                System.loadLibrary("vortekrenderer")
+                libsLoaded = true
+            } catch (t: Throwable) {
+                loadError = t.message
+            }
+        }
+    }
+
+    @Volatile
+    private var running = false
+    private var serverFd: FileDescriptor? = null
+    private var serverThread: Thread? = null
+    private val windowBuffers = ConcurrentHashMap<Int, HardwareBuffer>()
+
+    private external fun initVulkanWrapper(nativeLibraryDir: String, libvulkanPath: String?)
+    private external fun createVkContext(clientFd: Int, options: VortekOptions): Long
+    private external fun destroyVkContext(contextPtr: Long)
+    private external fun handleExtraDataRequest(contextPtr: Long, requestId: Int, requestLength: Int): Boolean
+    private external fun nativeGetHardwareBufferPtr(hardwareBuffer: HardwareBuffer): Long
+
+    fun start() {
+        if (!libsLoaded) {
+            onLog("[Vortek] Native libraries missing: $loadError")
+            return
+        }
+        stop()
+        running = true
+
+        if (socketFile.exists()) socketFile.delete()
+        socketFile.parentFile?.mkdirs()
+
+        val driverLabel = turnipDriverPath?.let { File(it).name } ?: "System Adreno Vulkan"
+        onLog("[Vortek] Initializing Vulkan wrapper ($driverLabel)...")
+        initVulkanWrapper(nativeLibDir, turnipDriverPath)
+
+        val fd = Os.socket(OsConstants.AF_UNIX, OsConstants.SOCK_STREAM, 0)
+        Os.bind(fd, UnixSocketAddress.createFileSystem(socketFile.absolutePath))
+        Os.listen(fd, 4)
+        serverFd = fd
+        onLog("[Vortek] Listening on ${socketFile.absolutePath}")
+
+        serverThread = Thread({
+            while (running) {
+                try {
+                    val clientFd = Os.accept(fd, null)
+                    Thread({ handleClient(clientFd) }, "VortekClient").start()
+                } catch (e: Exception) {
+                    if (running) onLog("[Vortek] Accept ended: ${e.message}")
+                    break
+                }
+            }
+        }, "VortekServer").apply { start() }
+    }
+
+    private fun extractRawFd(fd: FileDescriptor): Int {
+        val field = FileDescriptor::class.java.getDeclaredField("descriptor")
+        field.isAccessible = true
+        return field.getInt(fd)
+    }
+
+    private fun handleClient(clientFd: FileDescriptor) {
+        var contextPtr = 0L
+        try {
+            val rawFd = extractRawFd(clientFd)
+            val input = DataInputStream(FileInputStream(clientFd))
+            val output = DataOutputStream(FileOutputStream(clientFd))
+            val headerBuf = ByteArray(8)
+
+            while (running) {
+                input.readFully(headerBuf)
+                val bb = ByteBuffer.wrap(headerBuf).order(ByteOrder.LITTLE_ENDIAN)
+                val rawCode = bb.int
+                val payloadLen = bb.int
+
+                when {
+                    rawCode == REQUEST_CODE_BACHATA_HANDSHAKE -> {
+                        if (payloadLen > 0) {
+                            val reqBytes = ByteArray(payloadLen)
+                            input.readFully(reqBytes)
+                        }
+                        val resp = ByteBuffer.allocate(8 + 12).order(ByteOrder.LITTLE_ENDIAN)
+                        resp.putInt(REQUEST_CODE_BACHATA_HANDSHAKE)
+                        resp.putInt(12)
+                        resp.putInt(BACHATA_VORTEK_MAGIC)
+                        resp.putShort(1)
+                        resp.putShort(0)
+                        resp.putShort(0)
+                        resp.putShort(0)
+                        output.write(resp.array())
+                        output.flush()
+                        onLog("[Vortek] Handshake OK (BTVK v1.0)")
+                    }
+                    rawCode == REQUEST_CODE_CREATE_CONTEXT -> {
+                        if (payloadLen > 0) {
+                            val skip = ByteArray(payloadLen)
+                            input.readFully(skip)
+                        }
+                        contextPtr = createVkContext(rawFd, VortekOptions())
+                        onLog("[Vortek] VkContext created (ptr=0x${contextPtr.toString(16)})")
+                    }
+                    (rawCode ushr 16) == REQUEST_CODE_SEND_EXTRA_DATA -> {
+                        val requestId = rawCode and 0xFFFF
+                        if (contextPtr != 0L) {
+                            handleExtraDataRequest(contextPtr, requestId, payloadLen)
+                        } else if (payloadLen > 0) {
+                            val discard = ByteArray(payloadLen)
+                            input.readFully(discard)
+                        }
+                    }
+                    else -> {
+                        if (payloadLen > 0) {
+                            val discard = ByteArray(payloadLen)
+                            input.readFully(discard)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            if (contextPtr != 0L) {
+                try { destroyVkContext(contextPtr) } catch (_: Exception) {}
+            }
+            try { Os.close(clientFd) } catch (_: Exception) {}
+        }
+    }
+
+    @Suppress("unused")
+    fun getWindowWidth(windowId: Int): Int = surfaceWidth
+
+    @Suppress("unused")
+    fun getWindowHeight(windowId: Int): Int = surfaceHeight
+
+    @Suppress("unused")
+    fun getWindowHardwareBuffer(windowId: Int, useHALPixelFormatBGRA8888: Boolean): Long {
+        windowBuffers[windowId]?.close()
+        val usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
+            HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
+            HardwareBuffer.USAGE_COMPOSER_OVERLAY
+        val hb = HardwareBuffer.create(surfaceWidth, surfaceHeight, HardwareBuffer.RGBA_8888, 1, usage)
+        windowBuffers[windowId] = hb
+        return nativeGetHardwareBufferPtr(hb)
+    }
+
+    @Suppress("unused")
+    fun updateWindowContent(windowId: Int) {
+        val hb = windowBuffers[windowId] ?: return
+        val bmp = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB)) ?: return
+        onFrameReady(bmp)
+    }
+
+    fun stop() {
+        running = false
+        serverFd?.let { try { Os.close(it) } catch (_: Exception) {} }
+        serverFd = null
+        windowBuffers.values.forEach { try { it.close() } catch (_: Exception) {} }
+        windowBuffers.clear()
+        if (socketFile.exists()) socketFile.delete()
+    }
+}

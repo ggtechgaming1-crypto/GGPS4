@@ -1,10 +1,13 @@
 package com.ggtech.ggps4
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.system.Os
+import com.winlator.xenvironment.components.VortekRendererComponent
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -16,6 +19,9 @@ object RuntimeEngine {
     @Volatile
     private var activeProcess: Process? = null
 
+    @Volatile
+    private var vortekServer: VortekRendererComponent? = null
+
     fun getRuntimeDir(context: Context): File =
         File(context.filesDir, "runtime").apply { mkdirs() }
 
@@ -24,18 +30,91 @@ object RuntimeEngine {
         return File(root, "host/box64").exists() && File(root, "bin/shadps4").exists()
     }
 
+    fun getInstalledTurnipDriver(context: Context): File? {
+        val turnipDir = File(getRuntimeDir(context), "turnip")
+        val so = turnipDir.listFiles()?.firstOrNull { it.name.endsWith(".so") && it.length() > 1024 }
+        if (so != null) return so
+
+        val searchDirs = listOf(
+            File("/storage/emulated/0/Download/Telegram"),
+            File("/storage/emulated/0/Download")
+        )
+        for (dir in searchDirs) {
+            if (!dir.exists() || !dir.canRead()) continue
+            val zipFile = dir.listFiles()
+                ?.filter {
+                    it.isFile && it.name.endsWith(".zip", ignoreCase = true) &&
+                        it.length() in 500_000L..60_000_000L &&
+                        (it.name.contains("turnip", true) ||
+                            it.name.contains("gen8", true) ||
+                            it.name.contains("adreno", true) ||
+                            it.name.contains("freedreno", true))
+                }
+                ?.maxByOrNull { it.lastModified() }
+            if (zipFile != null) {
+                try {
+                    FileInputStream(zipFile).use { fis ->
+                        installTurnipFromStream(context, fis) {}
+                    }
+                    return turnipDir.listFiles()?.firstOrNull { it.name.endsWith(".so") }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return null
+    }
+
+    fun installTurnipFromStream(
+        context: Context,
+        input: InputStream,
+        onProgress: (String) -> Unit
+    ): Result<String> = runCatching {
+        val turnipDir = File(getRuntimeDir(context), "turnip").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        var extractedName: String? = null
+        ZipInputStream(BufferedInputStream(input)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory && entry.name.endsWith(".so")) {
+                    val baseName = File(entry.name).name
+                    val outFile = File(turnipDir, baseName)
+                    FileOutputStream(outFile).use { fos -> zis.copyTo(fos) }
+                    outFile.setExecutable(true, false)
+                    extractedName = baseName
+                    break
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        val finalName = extractedName ?: throw IllegalStateException("No .so Vulkan driver found in Turnip ZIP")
+        onProgress("Turnip driver ready: $finalName")
+        finalName
+    }
+
     fun installRuntimeFromStream(
         context: Context,
         input: InputStream,
         onProgress: (String) -> Unit
     ): Result<Unit> = runCatching {
         val targetDir = getRuntimeDir(context)
+        val savedTurnip = File(targetDir, "turnip").listFiles()?.firstOrNull { it.name.endsWith(".so") }
+        val turnipBackup = savedTurnip?.readBytes()
+        val turnipName = savedTurnip?.name
+
         onProgress("Cleaning old runtime files...")
         targetDir.deleteRecursively()
         targetDir.mkdirs()
 
-        val symlinks = mutableListOf<Pair<File, String>>()
+        if (turnipBackup != null && turnipName != null) {
+            val restored = File(targetDir, "turnip/$turnipName").apply { parentFile?.mkdirs() }
+            restored.writeBytes(turnipBackup)
+            restored.setExecutable(true, false)
+        }
 
+        val symlinks = mutableListOf<Pair<File, String>>()
         ZipInputStream(BufferedInputStream(input)).use { zis ->
             var entry = zis.nextEntry
             var count = 0
@@ -70,7 +149,7 @@ object RuntimeEngine {
             } catch (_: Exception) {
             }
         }
-        ensureRuntimeLinks(targetDir)
+        ensureRuntimeLinks(context, targetDir)
         patchHostSeccompSyscalls(targetDir)
         onProgress("Runtime ready.")
     }
@@ -137,7 +216,35 @@ object RuntimeEngine {
         return if (report.isEmpty()) "0" else report.joinToString(", ")
     }
 
-    private fun ensureRuntimeLinks(runtimeRoot: File) {
+    private fun installBundledVortekClient(context: Context, runtimeRoot: File): File {
+        val hostLibDir = File(runtimeRoot, "host/lib").apply { mkdirs() }
+        val vortekSo = File(hostLibDir, "libvulkan_vortek.so")
+        try {
+            context.assets.open("vortek/libvulkan_vortek.so").use { input ->
+                FileOutputStream(vortekSo).use { output -> input.copyTo(output) }
+            }
+            vortekSo.setExecutable(true, false)
+        } catch (_: Exception) {
+        }
+
+        val icdFile = File(runtimeRoot, "host/vulkan/icd.d/vortek.json").apply {
+            parentFile?.mkdirs()
+        }
+        icdFile.writeText(
+            """
+            {
+              "file_format_version": "1.0.0",
+              "ICD": {
+                "library_path": "${vortekSo.absolutePath}",
+                "api_version": "1.3.0"
+              }
+            }
+            """.trimIndent()
+        )
+        return icdFile
+    }
+
+    private fun ensureRuntimeLinks(context: Context, runtimeRoot: File) {
         val hostDir = File(runtimeRoot, "host")
         val libX64Dir = File(runtimeRoot, "lib/x86_64-linux-gnu")
         val lib64Dir = File(runtimeRoot, "lib64").apply { mkdirs() }
@@ -172,18 +279,22 @@ object RuntimeEngine {
         if (!vkSo.exists() && File(libX64Dir, "libvulkan.so.1.4.350").exists()) {
             try { Os.symlink("libvulkan.so.1.4.350", vkSo.absolutePath) } catch (_: Exception) {}
         }
+        installBundledVortekClient(context, runtimeRoot)
     }
 
     fun launchGame(
         context: Context,
         game: Ps4Game,
         onLog: (String) -> Unit,
+        onFrameReady: (Bitmap) -> Unit = {},
         onExit: (Int) -> Unit
     ) {
         stopGame()
         val runtimeRoot = getRuntimeDir(context)
-        ensureRuntimeLinks(runtimeRoot)
+        ensureRuntimeLinks(context, runtimeRoot)
         val patchSummary = patchHostSeccompSyscalls(runtimeRoot)
+        val vortekIcd = installBundledVortekClient(context, runtimeRoot)
+        val turnipDriver = getInstalledTurnipDriver(context)
 
         val box64Bin = File(runtimeRoot, "host/box64")
         val shadps4Bin = File(runtimeRoot, "bin/shadps4")
@@ -204,6 +315,19 @@ object RuntimeEngine {
 
         box64Bin.setExecutable(true, false)
         shadps4Bin.setExecutable(true, false)
+
+        val socketFile = File(context.filesDir, "vortek.sock")
+        val renderer = VortekRendererComponent(
+            socketFile = socketFile,
+            nativeLibDir = nativeLibDir.absolutePath,
+            turnipDriverPath = turnipDriver?.absolutePath,
+            surfaceWidth = 1280,
+            surfaceHeight = 720,
+            onLog = onLog,
+            onFrameReady = onFrameReady
+        )
+        vortekServer = renderer
+        renderer.start()
 
         val hostLibDir = File(runtimeRoot, "host").absolutePath
         val x64LibDirs = listOf(
@@ -226,9 +350,8 @@ object RuntimeEngine {
 
         Thread {
             try {
-                onLog("[GGPS4] Seccomp patcher: $patchSummary | Shim: ${seccompShim.exists()}")
-                onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Box64...")
-                onLog("[EXEC] ${cmd.joinToString(" ")}")
+                onLog("[GGPS4] Seccomp: $patchSummary | Turnip: ${turnipDriver?.name ?: "System Vulkan"}")
+                onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Box64 + Vortek...")
                 val pb = ProcessBuilder(cmd)
                     .directory(runtimeRoot)
                     .redirectErrorStream(true)
@@ -255,9 +378,12 @@ object RuntimeEngine {
                 env["DISPLAY"] = "127.0.0.1:0"
                 env["SDL_VIDEODRIVER"] = "x11"
                 env["XDG_SESSION_TYPE"] = "x11"
-                val vortekIcd = File(runtimeRoot, "host/share/vulkan/icd.d/vortek_icd.json")
+                env["BACHATA_VORTEK_SOCKET"] = socketFile.absolutePath
+                env["BACHATA_VORTEK_LOG_LEVEL"] = "1"
+                env["BACHATA_VORTEK_HANDSHAKE"] = "1"
                 if (vortekIcd.exists()) {
                     env["VK_ICD_FILENAMES"] = vortekIcd.absolutePath
+                    env["VK_DRIVER_FILES"] = vortekIcd.absolutePath
                 }
 
                 val proc = pb.start()
@@ -278,5 +404,7 @@ object RuntimeEngine {
     fun stopGame() {
         activeProcess?.destroyForcibly()
         activeProcess = null
+        vortekServer?.stop()
+        vortekServer = null
     }
 }

@@ -23,19 +23,91 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Native Host Loader (libbachata_host_loader.so)
+      - name: Install Host Loader (libbachata_host_loader.so)
         run: |
           node runtime/scripts/install-host-jnilibs.mjs
           ls -lh android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a/
 
-      - name: Build ARM64 Seccomp Shim (libggps4_seccomp.so)
+      - name: Install Cross-Compilers & Vulkan Headers
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-aarch64-linux-gnu
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu libvulkan-dev cmake ninja-build patchelf
+
+      - name: Build ARM64 Seccomp Shim (libggps4_seccomp.so)
+        run: |
           aarch64-linux-gnu-gcc -shared -fPIC -O2 \
             runtime/patches/ggps4_seccomp_shim.c \
             -o android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a/libggps4_seccomp.so
-          ls -lh android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a/
+
+      - name: Build Vortek Client (libvulkan_vortek.so) into APK Assets
+        run: |
+          bash runtime/scripts/vendor-vortek.sh
+          bash runtime/scripts/build-vortek-client.sh
+          mkdir -p android/BachataS4/app/src/main/assets/vortek
+          cp runtime/build/vortek-client-stage/host/lib/libvulkan_vortek.so android/BachataS4/app/src/main/assets/vortek/libvulkan_vortek.so
+          ls -lh android/BachataS4/app/src/main/assets/vortek/
+
+      - name: Build Vortek Server + Adrenotools (libvortekrenderer.so & libadrenotools.so)
+        run: |
+          NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)}"
+          echo "Using NDK: $NDK_DIR"
+          TOOLCHAIN="$NDK_DIR/build/cmake/android.toolchain.cmake"
+          JNILIBS="$PWD/android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a"
+          mkdir -p /tmp/vortek-native && cd /tmp/vortek-native
+
+          git clone --recursive https://github.com/JICA98/libadrenotools.git libadrenotools
+          git -C libadrenotools checkout 7db3328e8d5e4762bcdf91c0279d32a52223899e
+          git -C libadrenotools submodule update --init --recursive
+
+          git clone https://github.com/JICA98/bachata-xserver.git bachata-xserver
+          git -C bachata-xserver checkout 80e65f396e20efe819e499be225b94c445bfda34
+          ln -sfn /tmp/vortek-native/bachata-xserver/cpp/xserver /tmp/vortek-native/winlator
+
+          git clone https://github.com/JICA98/vortek.git vortek-server
+          git -C vortek-server checkout df8183df5c2b024f116a5f796a9e4147aa696cd0
+
+          cat << 'CEOF' > vortek-server/src/ahb_bridge.c
+          #include <jni.h>
+          #include <stdint.h>
+          #include <android/hardware_buffer_jni.h>
+
+          JNIEXPORT jlong JNICALL
+          Java_com_winlator_xenvironment_components_VortekRendererComponent_nativeGetHardwareBufferPtr(
+              JNIEnv* env, jobject thiz, jobject hardwareBuffer) {
+              (void)thiz;
+              if (!hardwareBuffer) return 0;
+              AHardwareBuffer* ahb = AHardwareBuffer_fromHardwareBuffer(env, hardwareBuffer);
+              if (!ahb) return 0;
+              AHardwareBuffer_acquire(ahb);
+              return (jlong)(intptr_t)ahb;
+          }
+          CEOF
+          sed -i 's|src/timeline_semaphore.c)|src/timeline_semaphore.c src/ahb_bridge.c)|' vortek-server/CMakeLists.txt
+
+          cmake -S libadrenotools -B build-adreno -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-31 \
+            -DBUILD_SHARED_LIBS=ON
+          cmake --build build-adreno
+          find build-adreno -name "*.so" -exec cp -v {} "$JNILIBS/" \;
+
+          cmake -S winlator -B build-winlator -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-31
+          cmake --build build-winlator
+          cp -v build-winlator/libbachata_xserver.so "$JNILIBS/libwinlator.so"
+          patchelf --set-soname libwinlator.so "$JNILIBS/libwinlator.so" || true
+
+          cmake -S vortek-server -B build-vortek -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-31 \
+            -DCMAKE_SHARED_LINKER_FLAGS="-L$JNILIBS"
+          cmake --build build-vortek
+          cp -v build-vortek/libvortekrenderer.so "$JNILIBS/libvortekrenderer.so"
+          ls -lh "$JNILIBS/"
 
       - name: Generate Gradle Wrapper & Build GGPS4 APK
         working-directory: android/BachataS4
