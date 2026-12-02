@@ -85,24 +85,12 @@ object RuntimeEngine {
         installRuntimeFromStream(context, input, onProgress).getOrThrow()
     }
 
-    /**
-     * Exact port of runtime/scripts/glibc-android-seccomp.mjs + extra Android-blocked syscalls.
-     * Rewrites `svc #0` within 32 bytes (8 instructions) after `mov x8, #<nr>` to `mov x0, #-38` (-ENOSYS).
-     */
     private fun patchHostSeccompSyscalls(runtimeRoot: File): String {
         val targets = listOf(
             File(runtimeRoot, "host/libc.so.6"),
             File(runtimeRoot, "host/ld-linux-aarch64.so.1"),
             File(runtimeRoot, "host/box64")
         )
-        // ARM64 `mov x8, #imm16` = 0xd2800008 | (imm16 << 5)
-        // 92  (personality)    -> 0xd2800b88
-        // 293 (rseq)           -> 0xd28024a8
-        // 425 (io_uring_setup) -> 0xd2803528
-        // 434 (pidfd_open)     -> 0xd2803648
-        // 435 (clone3)         -> 0xd2803668
-        // 437 (openat2)        -> 0xd28036a8
-        // 439 (faccessat2)     -> 0xd28036e8
         val blockedMovs = setOf(
             0xd2800b88.toInt(),
             0xd28024a8.toInt(),
@@ -127,7 +115,7 @@ object RuntimeEngine {
                 for (i in 0 until wordCount) {
                     val insn = buf.getInt(i * 4)
                     if (insn in blockedMovs) {
-                        val maxWord = minOf(wordCount - 1, i + 8) // 32 bytes lookahead
+                        val maxWord = minOf(wordCount - 1, i + 8)
                         for (j in (i + 1)..maxWord) {
                             if (buf.getInt(j * 4) == svc0) {
                                 buf.putInt(j * 4, movX0NegEnosys)
@@ -223,20 +211,22 @@ object RuntimeEngine {
             File(runtimeRoot, "lib64").absolutePath
         ).joinToString(":")
 
-        val cmd = listOf(
+        val cmd = mutableListOf(
             hostLoader.absolutePath,
             "--library-path",
-            hostLibDir,
-            "--library-path",
-            hostLibDir,
-            box64Bin.absolutePath,
-            shadps4Bin.absolutePath,
-            game.ebootFile.absolutePath
+            hostLibDir
         )
+        if (seccompShim.exists()) {
+            cmd.add("--preload")
+            cmd.add(seccompShim.absolutePath)
+        }
+        cmd.add(box64Bin.absolutePath)
+        cmd.add(shadps4Bin.absolutePath)
+        cmd.add(game.ebootFile.absolutePath)
 
         Thread {
             try {
-                onLog("[GGPS4] Seccomp patcher: $patchSummary")
+                onLog("[GGPS4] Seccomp patcher: $patchSummary | Shim: ${seccompShim.exists()}")
                 onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Box64...")
                 onLog("[EXEC] ${cmd.joinToString(" ")}")
                 val pb = ProcessBuilder(cmd)
