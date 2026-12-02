@@ -30,8 +30,8 @@ jobs:
 
       - name: Install Cross-Compilers & Vulkan Headers
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-aarch64-linux-gnu libx11-dev libvulkan-dev cmake ninja-build patchelf
+          sudo apt-get -o Acquire::ForceIPv4=true update -qq
+          sudo apt-get -o Acquire::ForceIPv4=true install -y -qq gcc-aarch64-linux-gnu libx11-dev libvulkan-dev cmake ninja-build patchelf
 
       - name: Build ARM64 Seccomp Shim (libggps4_seccomp.so)
         run: |
@@ -85,6 +85,9 @@ jobs:
             done
             echo "#define MEMFREE(p) do { if (p) { free(p); (p) = NULL; } } while (0)"
             echo "#define CLOSEFD(fd) do { if ((fd) >= 0) { close(fd); (fd) = -1; } } while (0)"
+            echo '#define APP_ROOT_DIR "/data/data/com.ggtech.ggps4"'
+            echo '#define APP_FILES_DIR "/data/data/com.ggtech.ggps4/files"'
+            echo '#define APP_CACHE_DIR "/data/data/com.ggtech.ggps4/cache"'
             echo "#define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))"
             echo "#endif"
           } > winlator/include/winlator.h
