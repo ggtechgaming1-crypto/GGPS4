@@ -871,13 +871,12 @@ fun Ggps4Screen() {
                         Text("PS4 Compatibility Layer for Android ARM64", color = TextLight, fontSize = 13.sp)
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "• Rendering Bridge: Built-in Vortek Vulkan + Turnip Gen8
-" +
-                                   "• CPU Translation: Box64 ARM64 Dynarec
-" +
-                                   "• PS4 Core: shadPS4 Runtime Engine
-" +
-                                   "• Created by: GG TECH GAMING",
+                            text = listOf(
+                                "• Rendering Bridge: Built-in Vortek Vulkan + Turnip Gen8",
+                                "• CPU Translation: Box64 ARM64 Dynarec",
+                                "• PS4 Core: shadPS4 Runtime Engine",
+                                "• Created by: GG TECH GAMING"
+                            ).joinToString(System.lineSeparator()),
                             color = TextMuted,
                             fontSize = 12.sp,
                             lineHeight = 19.sp
