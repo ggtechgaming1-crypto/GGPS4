@@ -234,6 +234,7 @@ object RuntimeEngine {
                     .redirectErrorStream(true)
                 val env = pb.environment()
                 env["HOME"] = runtimeRoot.absolutePath
+                env["GLIBC_TUNABLES"] = "glibc.pthread.rseq=0"
                 env["GGPS4_RUNTIME_ROOT"] = runtimeRoot.absolutePath
                 env["XDG_RUNTIME_DIR"] = File(runtimeRoot, "tmp").apply { mkdirs() }.absolutePath
                 env["SSL_CERT_FILE"] = File(runtimeRoot, "etc/ssl/certs/ca-certificates.crt").absolutePath
