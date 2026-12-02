@@ -5,7 +5,8 @@ import android.graphics.ColorSpace
 import android.hardware.HardwareBuffer
 import android.system.Os
 import android.system.OsConstants
-import android.system.UnixSocketAddress
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -58,6 +59,7 @@ class VortekRendererComponent(
 
     @Volatile
     private var running = false
+    private var serverLocalSocket: LocalSocket? = null
     private var serverFd: FileDescriptor? = null
     private var serverThread: Thread? = null
     private val windowBuffers = ConcurrentHashMap<Int, HardwareBuffer>()
@@ -83,9 +85,11 @@ class VortekRendererComponent(
         onLog("[Vortek] Initializing Vulkan wrapper ($driverLabel)...")
         initVulkanWrapper(nativeLibDir, turnipDriverPath)
 
-        val fd = Os.socket(OsConstants.AF_UNIX, OsConstants.SOCK_STREAM, 0)
-        Os.bind(fd, UnixSocketAddress.createFileSystem(socketFile.absolutePath))
+        val sock = LocalSocket()
+        sock.bind(LocalSocketAddress(socketFile.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
+        val fd = sock.fileDescriptor ?: throw IllegalStateException("Failed to get LocalSocket FD")
         Os.listen(fd, 4)
+        serverLocalSocket = sock
         serverFd = fd
         onLog("[Vortek] Listening on ${socketFile.absolutePath}")
 
@@ -200,7 +204,8 @@ class VortekRendererComponent(
 
     fun stop() {
         running = false
-        serverFd?.let { try { Os.close(it) } catch (_: Exception) {} }
+        serverLocalSocket?.let { try { it.close() } catch (_: Exception) {} }
+        serverLocalSocket = null
         serverFd = null
         windowBuffers.values.forEach { try { it.close() } catch (_: Exception) {} }
         windowBuffers.clear()
