@@ -45,6 +45,9 @@ import java.io.File
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -860,58 +863,64 @@ fun Ggps4Screen() {
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    // --- TAPPABLE FULL CRASH LOG START ---
+                                        // --- TAPPABLE FULL CRASH LOG START ---
                     var showFullCrashLog by remember { mutableStateOf(false) }
                     var crashSaveStatus by remember { mutableStateOf("") }
+                    var crashReportData by remember { mutableStateOf("Loading crash report...") }
                     val clipboardManager = LocalClipboardManager.current
-                    val crashReportData = remember {
-                        val sb = StringBuilder()
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                            val list = am.getHistoricalProcessExitReasons(context.packageName, 0, 5)
-                            if (list.isEmpty()) {
-                                sb.append("No previous exit recorded yet")
-                            } else {
-                                list.forEachIndexed { idxExit, info ->
-                                    val rName = when (info.reason) {
-                                        1 -> "EXIT_SELF"
-                                        2 -> "SIGNALED"
-                                        3 -> "LOW_MEMORY (OOM)"
-                                        4 -> "CRASH_JAVA"
-                                        5 -> "CRASH_NATIVE (.so)"
-                                        6 -> "ANR"
-                                        7 -> "INITIALIZATION_FAILURE"
-                                        8 -> "PERMISSION_CHANGE"
-                                        10 -> "USER_REQUESTED"
-                                        else -> "REASON_${info.reason}"
+                    LaunchedEffect(Unit) {
+                        val built = withContext(Dispatchers.IO) {
+                            val sb = StringBuilder()
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                                val list = am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
+                                if (list.isEmpty()) {
+                                    sb.append("No previous exit recorded yet\n")
+                                } else {
+                                    list.forEachIndexed { idxExit, info ->
+                                        val rName = when (info.reason) {
+                                            1 -> "EXIT_SELF"
+                                            2 -> "SIGNALED"
+                                            3 -> "LOW_MEMORY (OOM)"
+                                            4 -> "CRASH_JAVA"
+                                            5 -> "CRASH_NATIVE (.so)"
+                                            6 -> "ANR"
+                                            7 -> "INITIALIZATION_FAILURE"
+                                            8 -> "PERMISSION_CHANGE"
+                                            10 -> "USER_REQUESTED"
+                                            else -> "REASON_${info.reason}"
+                                        }
+                                        sb.append("=== Exit #${idxExit + 1} ===\n")
+                                        sb.append("Reason: $rName (code=${info.reason}) | status=${info.status} | RSS=${info.rss / 1024}MB\n")
+                                        sb.append("Description: ${info.description ?: "none"}\n")
+                                        val traceStr = try {
+                                            info.traceInputStream?.use { ins ->
+                                                val bytes = ins.readBytes()
+                                                val printable = bytes.map { b -> if (b in 32..126 || b.toInt() == 10 || b.toInt() == 13) b.toInt().toChar() else ' ' }.joinToString("")
+                                                val tokens = Regex("[A-Za-z0-9_./+:-]{4,}").findAll(printable).map { it.value }
+                                                    .filter { t -> t.contains(".so") || t.contains("SIG") || t.contains("SEGV") || t.contains("ggps4", true) || t.contains("vortek", true) || t.contains("vulkan", true) || t.contains("X11", true) || t.contains("Error", true) || t.contains("Exception", true) }
+                                                    .distinct().take(80).toList()
+                                                "TraceBytes=${bytes.size}\n" + tokens.joinToString("\n")
+                                            } ?: "No trace stream"
+                                        } catch (e: Exception) { "TraceReadError: ${e.message}" }
+                                        sb.append(traceStr).append("\n\n")
                                     }
-                                    sb.append("=== Exit #${idxExit + 1} ===\n")
-                                    sb.append("Reason: $rName (code=${info.reason}) | status=${info.status} | RSS=${info.rss / 1024}MB\n")
-                                    sb.append("Description: ${info.description ?: "none"}\n")
-                                    val traceStr = try {
-                                        info.traceInputStream?.use { ins ->
-                                            val bytes = ins.readBytes()
-                                            val printable = bytes.map { b -> if (b in 32..126 || b.toInt() == 10 || b.toInt() == 13) b.toInt().toChar() else ' ' }.joinToString("")
-                                            val tokens = Regex("[A-Za-z0-9_./+:-]{4,}").findAll(printable).map { it.value }.toList()
-                                            "TraceBytes=${bytes.size}\n" + tokens.take(250).joinToString(" ")
-                                        } ?: "No trace stream"
-                                    } catch (e: Exception) { "TraceReadError: ${e.message}" }
-                                    sb.append(traceStr).append("\n\n")
                                 }
+                            } else {
+                                sb.append("Requires Android 11+\n")
                             }
-                        } else {
-                            sb.append("Requires Android 11+")
+                            try {
+                                val gameDir = java.io.File(android.os.Environment.getExternalStorageDirectory(), "games")
+                                val logFiles = gameDir.walkTopDown().maxDepth(3).filter { it.isFile && it.length() < 2_000_000L && (it.name.endsWith(".log", true) || it.name.endsWith(".txt", true)) }.toList()
+                                logFiles.take(3).forEach { lf ->
+                                    sb.append("--- File: ${lf.absolutePath} (${lf.length()}B) ---\n")
+                                    val tail = lf.readText(Charsets.UTF_8).lines().takeLast(60).joinToString("\n")
+                                    sb.append(tail).append("\n\n")
+                                }
+                            } catch (_: Exception) {}
+                            sb.toString().trim()
                         }
-                        try {
-                            val gameDir = java.io.File(android.os.Environment.getExternalStorageDirectory(), "games")
-                            val logFiles = gameDir.walkTopDown().filter { it.isFile && (it.name.endsWith(".log") || it.name.contains("shad", true)) }.toList()
-                            logFiles.take(3).forEach { lf ->
-                                sb.append("--- File: ${lf.absolutePath} (${lf.length()}B) ---\n")
-                                val tail = lf.readText(Charsets.UTF_8).lines().takeLast(60).joinToString("\n")
-                                sb.append(tail).append("\n\n")
-                            }
-                        } catch (_: Exception) {}
-                        sb.toString().trim()
+                        crashReportData = built
                     }
                     val crashSummaryLine = crashReportData.lines().firstOrNull { it.startsWith("Reason:") } ?: crashReportData.lines().firstOrNull().orEmpty()
                     Box(
@@ -967,6 +976,7 @@ fun Ggps4Screen() {
                         )
                     }
                     // --- TAPPABLE FULL CRASH LOG END ---
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
