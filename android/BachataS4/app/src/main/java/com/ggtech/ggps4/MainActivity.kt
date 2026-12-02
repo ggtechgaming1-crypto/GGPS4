@@ -190,6 +190,8 @@ fun Ggps4Screen() {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF090405))
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(8.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {

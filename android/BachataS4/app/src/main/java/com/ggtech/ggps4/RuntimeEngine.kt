@@ -413,6 +413,30 @@ object RuntimeEngine {
         Thread {
             try {
                 onLog("[GGPS4] Seccomp: $patchSummary | Turnip: ${turnipDriver?.name ?: "System Vulkan"}")
+                val gameRootDir = game.ebootFile.parentFile
+                val gameSceModDir = if (gameRootDir != null) File(gameRootDir, "sce_module") else null
+                val sysModTargets = listOf(
+                    File(runtimeRoot, ".local/share/shadPS4/sys_modules"),
+                    File(runtimeRoot, "user/sys_modules"),
+                    File(runtimeRoot, "bin/user/sys_modules")
+                )
+                val stagedMods = mutableListOf<String>()
+                if (gameSceModDir != null && gameSceModDir.isDirectory) {
+                    val prxFiles = gameSceModDir.listFiles { f -> f.isFile && f.name.endsWith(".prx", ignoreCase = true) } ?: emptyArray()
+                    for (prx in prxFiles) {
+                        for (dstDir in sysModTargets) {
+                            try {
+                                dstDir.mkdirs()
+                                val dstFile = File(dstDir, prx.name)
+                                if (!dstFile.exists() || dstFile.length() != prx.length()) {
+                                    prx.copyTo(dstFile, overwrite = true)
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        stagedMods.add(prx.name)
+                    }
+                }
+                onLog("[GGPS4] Staged LLE sys_modules: " + if (stagedMods.isEmpty()) "none" else stagedMods.joinToString(", "))
                 onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Box64 + Vortek...")
                 val pb = ProcessBuilder(cmd)
                     .directory(runtimeRoot)
@@ -460,12 +484,13 @@ object RuntimeEngine {
                 }
                 val code = proc.waitFor()
                 val logCandidates = listOf(
+                    File(runtimeRoot, "bin/user/log/shad_log.txt"),
                     File(runtimeRoot, "user/log/shad_log.txt"),
                     File(runtimeRoot, ".local/share/shadPS4/log/shad_log.txt")
                 )
                 val shadLog = logCandidates.firstOrNull { it.exists() }
                 if (shadLog != null) {
-                    shadLog.readLines().takeLast(20).forEach { onLog("[shadPS4] $it") }
+                    shadLog.readLines().takeLast(35).forEach { onLog("[shadPS4] $it") }
                 }
                 onLog("[GGPS4] Process exited with code $code")
                 onExit(code)
