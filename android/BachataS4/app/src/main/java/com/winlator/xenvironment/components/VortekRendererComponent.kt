@@ -189,7 +189,8 @@ class VortekRendererComponent(
         windowBuffers[windowId]?.close()
         val usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
             HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
-            HardwareBuffer.USAGE_COMPOSER_OVERLAY
+            HardwareBuffer.USAGE_COMPOSER_OVERLAY or
+            HardwareBuffer.USAGE_CPU_READ_OFTEN
         val hb = HardwareBuffer.create(surfaceWidth, surfaceHeight, HardwareBuffer.RGBA_8888, 1, usage)
         windowBuffers[windowId] = hb
         return nativeGetHardwareBufferPtr(hb)
@@ -198,8 +199,12 @@ class VortekRendererComponent(
     @Suppress("unused")
     fun updateWindowContent(windowId: Int) {
         val hb = windowBuffers[windowId] ?: return
-        val bmp = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB)) ?: return
-        onFrameReady(bmp)
+        val hwBmp = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB)) ?: return
+        val swBmp = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
+        hwBmp.recycle()
+        if (swBmp != null) {
+            onFrameReady(swBmp)
+        }
     }
 
     fun stop() {

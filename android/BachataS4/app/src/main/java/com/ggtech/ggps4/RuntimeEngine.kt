@@ -30,7 +30,40 @@ object RuntimeEngine {
         return File(root, "host/box64").exists() && File(root, "bin/shadps4").exists()
     }
 
-        fun getDriverMode(context: Context): String {
+            data class ResolutionOption(val label: String, val width: Int, val height: Int)
+
+    val resolutionOptions = listOf(
+        ResolutionOption("360p", 640, 360),
+        ResolutionOption("480p", 854, 480),
+        ResolutionOption("540p", 960, 540),
+        ResolutionOption("720p", 1280, 720),
+        ResolutionOption("900p", 1600, 900),
+        ResolutionOption("1080p", 1920, 1080)
+    )
+
+    fun getSavedResolution(context: Context): ResolutionOption {
+        val saved = context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE)
+            .getString("res_label", "720p") ?: "720p"
+        return resolutionOptions.find { it.label == saved } ?: resolutionOptions[3]
+    }
+
+    fun saveResolution(context: Context, option: ResolutionOption) {
+        context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE)
+            .edit().putString("res_label", option.label).apply()
+    }
+
+    private fun applyResolutionToShadPs4Config(runtimeRoot: File, width: Int, height: Int) {
+        val cfg = File(runtimeRoot, ".config/shadPS4/config.toml")
+        if (!cfg.exists()) return
+        try {
+            var txt = cfg.readText()
+            txt = Regex("(?m)^screenWidth\s*=\s*\d+").replace(txt, "screenWidth = $width")
+            txt = Regex("(?m)^screenHeight\s*=\s*\d+").replace(txt, "screenHeight = $height")
+            cfg.writeText(txt)
+        } catch (_: Exception) {}
+    }
+
+    fun getDriverMode(context: Context): String {
         return context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE)
             .getString("driver_mode", "system") ?: "system"
     }
@@ -327,13 +360,16 @@ object RuntimeEngine {
         box64Bin.setExecutable(true, false)
         shadps4Bin.setExecutable(true, false)
 
+        val res = getSavedResolution(context)
+        applyResolutionToShadPs4Config(runtimeRoot, res.width, res.height)
+        onLog("[GGPS4] Target Resolution: ${res.label} (${res.width}x${res.height})")
         val socketFile = File(context.filesDir, "vortek.sock")
         val renderer = VortekRendererComponent(
             socketFile = socketFile,
             nativeLibDir = nativeLibDir.absolutePath,
             turnipDriverPath = turnipDriver?.absolutePath,
-            surfaceWidth = 1280,
-            surfaceHeight = 720,
+            surfaceWidth = res.width,
+            surfaceHeight = res.height,
             onLog = onLog,
             onFrameReady = onFrameReady
         )

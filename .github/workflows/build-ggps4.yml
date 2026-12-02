@@ -229,6 +229,7 @@ jobs:
           """)
           '
           sed -i 's|src/timeline_semaphore.c)|src/timeline_semaphore.c src/ahb_bridge.c)|' vortek-server/CMakeLists.txt
+          sed -i 's|VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB|VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB|' vortek-server/src/xwindow_swapchain.c
 
           cmake -S libadrenotools -B build-adreno -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \

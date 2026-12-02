@@ -59,6 +59,7 @@ fun Ggps4Screen() {
     var gamesDirPath by remember { mutableStateOf("/storage/emulated/0/games") }
     var games by remember { mutableStateOf(SfoParser.scanGames(File(gamesDirPath))) }
     var activeGame by remember { mutableStateOf<Ps4Game?>(null) }
+    var selectedRes by remember { mutableStateOf(RuntimeEngine.getSavedResolution(context)) }
     var currentFrame by remember { mutableStateOf<Bitmap?>(null) }
     val logs = remember { mutableStateListOf<String>() }
 
@@ -103,7 +104,7 @@ fun Ggps4Screen() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "GGPS4 | ${activeGame!!.title} [${activeGame!!.titleId}]",
+                        text = "GGPS4 | ${activeGame!!.title} [${activeGame!!.titleId}] • ${selectedRes.label}",
                         color = Color(0xFF38BDF8),
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
@@ -122,7 +123,7 @@ fun Ggps4Screen() {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
+                        .weight(0.68f)
                         .background(Color.Black, RoundedCornerShape(8.dp))
                         .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center
@@ -146,7 +147,7 @@ fun Ggps4Screen() {
 
                 Spacer(modifier = Modifier.height(6.dp))
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+                    modifier = Modifier.weight(0.32f).fillMaxWidth()
                         .background(Color(0xFF05070B), RoundedCornerShape(8.dp))
                         .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(8.dp))
                         .padding(8.dp)
@@ -230,6 +231,59 @@ fun Ggps4Screen() {
                 Text("No decrypted PS4 games found in $gamesDirPath\nPlace game folder containing eboot.bin & sce_sys/param.sfo", color = Color.Gray, fontSize = 13.sp)
             }
         } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF111827), RoundedCornerShape(10.dp))
+                    .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "Display Resolution: ${selectedRes.label} (${selectedRes.width}x${selectedRes.height})",
+                    color = Color(0xFF38BDF8),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                RuntimeEngine.resolutionOptions.chunked(3).forEachIndexed { rowIdx, rowOptions ->
+                    if (rowIdx > 0) Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowOptions.forEach { opt ->
+                            val isSelected = selectedRes.label == opt.label
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(
+                                        if (isSelected) Color(0xFF0284C7) else Color(0xFF1E293B),
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) Color(0xFF38BDF8) else Color(0xFF334155),
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable {
+                                        selectedRes = opt
+                                        RuntimeEngine.saveResolution(context, opt)
+                                    }
+                                    .padding(vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = opt.label,
+                                    color = if (isSelected) Color.White else Color(0xFFCBD5E1),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(games) { game ->
                     Card(
