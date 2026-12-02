@@ -233,7 +233,13 @@ object RuntimeEngine {
                     .directory(runtimeRoot)
                     .redirectErrorStream(true)
                 val env = pb.environment()
+                File(runtimeRoot, ".local/share/shadPS4").mkdirs()
+                File(runtimeRoot, ".config/shadPS4").mkdirs()
+                File(runtimeRoot, ".cache/shadPS4").mkdirs()
                 env["HOME"] = runtimeRoot.absolutePath
+                env["XDG_DATA_HOME"] = File(runtimeRoot, ".local/share").absolutePath
+                env["XDG_CONFIG_HOME"] = File(runtimeRoot, ".config").absolutePath
+                env["XDG_CACHE_HOME"] = File(runtimeRoot, ".cache").absolutePath
                 env["GLIBC_TUNABLES"] = "glibc.pthread.rseq=0"
                 env["GGPS4_RUNTIME_ROOT"] = runtimeRoot.absolutePath
                 env["XDG_RUNTIME_DIR"] = File(runtimeRoot, "tmp").apply { mkdirs() }.absolutePath
