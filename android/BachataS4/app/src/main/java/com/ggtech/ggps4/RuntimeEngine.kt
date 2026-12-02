@@ -30,6 +30,16 @@ object RuntimeEngine {
         return File(root, "host/box64").exists() && File(root, "bin/shadps4").exists()
     }
 
+        fun getDriverMode(context: Context): String {
+        return context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE)
+            .getString("driver_mode", "system") ?: "system"
+    }
+
+    fun setDriverMode(context: Context, mode: String) {
+        context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE)
+            .edit().putString("driver_mode", mode).apply()
+    }
+
     fun getInstalledTurnipDriver(context: Context): File? {
         val turnipDir = File(getRuntimeDir(context), "turnip")
         val so = turnipDir.listFiles()?.firstOrNull { it.name.endsWith(".so") && it.length() > 1024 }
@@ -294,7 +304,8 @@ object RuntimeEngine {
         ensureRuntimeLinks(context, runtimeRoot)
         val patchSummary = patchHostSeccompSyscalls(runtimeRoot)
         val vortekIcd = installBundledVortekClient(context, runtimeRoot)
-        val turnipDriver = getInstalledTurnipDriver(context)
+        val installedTurnip = getInstalledTurnipDriver(context)
+        val turnipDriver = if (getDriverMode(context) == "turnip") installedTurnip else null
 
         val box64Bin = File(runtimeRoot, "host/box64")
         val shadps4Bin = File(runtimeRoot, "bin/shadps4")
