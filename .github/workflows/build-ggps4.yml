@@ -66,6 +66,32 @@ jobs:
           git clone https://github.com/JICA98/vortek.git vortek-server
           git -C vortek-server checkout df8183df5c2b024f116a5f796a9e4147aa696cd0
 
+          mkdir -p winlator/include
+          cat << 'WHEOF' > winlator/include/winlator.h
+#ifndef WINLATOR_H
+#define WINLATOR_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <pthread.h>
+#include "arrays.h"
+#include "ring_buffer.h"
+#include "socket_utils.h"
+#include "string_utils.h"
+#include "thread_pool.h"
+
+#define MEMFREE(p) do { if (p) { free(p); (p) = NULL; } } while (0)
+#define CLOSEFD(fd) do { if ((fd) >= 0) { close(fd); (fd) = -1; } } while (0)
+#define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
+
+#endif
+WHEOF
+
           cat << 'CEOF' > vortek-server/src/ahb_bridge.c
           #include <jni.h>
           #include <stdint.h>
