@@ -311,7 +311,7 @@ jobs:
       - name: Generate Gradle Wrapper & Build GGPS4 APK
         working-directory: android/BachataS4
         run: |
-          mkdir -p /tmp/gw && (cd /tmp/gw && gradle wrapper --gradle-version 8.10.2) && cp -r /tmp/gw/gradlew /tmp/gw/gradle .
+          mkdir -p /tmp/gw && touch /tmp/gw/settings.gradle && (cd /tmp/gw && gradle wrapper --gradle-version 8.10.2) && cp -r /tmp/gw/gradlew /tmp/gw/gradle .
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
           echo "=== VERIFY APK BUNDLED ASSETS ==="
