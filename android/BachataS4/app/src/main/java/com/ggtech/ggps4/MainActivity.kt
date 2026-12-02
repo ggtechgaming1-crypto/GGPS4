@@ -42,6 +42,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 
 private val BgObsidian = Color(0xFF120608)
 private val CardCrimson = Color(0xFF1E0B0E)
@@ -851,6 +860,113 @@ fun Ggps4Screen() {
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                    // --- TAPPABLE FULL CRASH LOG START ---
+                    var showFullCrashLog by remember { mutableStateOf(false) }
+                    var crashSaveStatus by remember { mutableStateOf("") }
+                    val clipboardManager = LocalClipboardManager.current
+                    val crashReportData = remember {
+                        val sb = StringBuilder()
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                            val list = am.getHistoricalProcessExitReasons(context.packageName, 0, 5)
+                            if (list.isEmpty()) {
+                                sb.append("No previous exit recorded yet")
+                            } else {
+                                list.forEachIndexed { idxExit, info ->
+                                    val rName = when (info.reason) {
+                                        1 -> "EXIT_SELF"
+                                        2 -> "SIGNALED"
+                                        3 -> "LOW_MEMORY (OOM)"
+                                        4 -> "CRASH_JAVA"
+                                        5 -> "CRASH_NATIVE (.so)"
+                                        6 -> "ANR"
+                                        7 -> "INITIALIZATION_FAILURE"
+                                        8 -> "PERMISSION_CHANGE"
+                                        10 -> "USER_REQUESTED"
+                                        else -> "REASON_${info.reason}"
+                                    }
+                                    sb.append("=== Exit #${idxExit + 1} ===\n")
+                                    sb.append("Reason: $rName (code=${info.reason}) | status=${info.status} | RSS=${info.rss / 1024}MB\n")
+                                    sb.append("Description: ${info.description ?: "none"}\n")
+                                    val traceStr = try {
+                                        info.traceInputStream?.use { ins ->
+                                            val bytes = ins.readBytes()
+                                            val printable = bytes.map { b -> if (b in 32..126 || b == 10 || b == 13) b.toInt().toChar() else ' ' }.joinToString("")
+                                            val tokens = Regex("[A-Za-z0-9_./+:-]{4,}").findAll(printable).map { it.value }.toList()
+                                            "TraceBytes=${bytes.size}\n" + tokens.take(250).joinToString(" ")
+                                        } ?: "No trace stream"
+                                    } catch (e: Exception) { "TraceReadError: ${e.message}" }
+                                    sb.append(traceStr).append("\n\n")
+                                }
+                            }
+                        } else {
+                            sb.append("Requires Android 11+")
+                        }
+                        try {
+                            val gameDir = java.io.File(android.os.Environment.getExternalStorageDirectory(), "games")
+                            val logFiles = gameDir.walkTopDown().filter { it.isFile && (it.name.endsWith(".log") || it.name.contains("shad", true)) }.toList()
+                            logFiles.take(3).forEach { lf ->
+                                sb.append("--- File: ${lf.absolutePath} (${lf.length()}B) ---\n")
+                                val tail = lf.readText(Charsets.UTF_8).lines().takeLast(60).joinToString("\n")
+                                sb.append(tail).append("\n\n")
+                            }
+                        } catch (_: Exception) {}
+                        sb.toString().trim()
+                    }
+                    val crashSummaryLine = crashReportData.lines().firstOrNull { it.startsWith("Reason:") } ?: crashReportData.lines().firstOrNull().orEmpty()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF2A1418))
+                            .border(1.dp, Color(0xFFE53935), RoundedCornerShape(14.dp))
+                            .clickable { showFullCrashLog = true }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Column {
+                            Text("LAST EXIT / CRASH DIAGNOSTIC (Tap for Full Log)", color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(crashSummaryLine, color = Color.White, fontSize = 11.sp)
+                            if (crashSaveStatus.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(crashSaveStatus, color = Color(0xFF80CBC4), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (showFullCrashLog) {
+                        AlertDialog(
+                            onDismissRequest = { showFullCrashLog = false },
+                            title = { Text("Full Crash & Emulator Log") },
+                            text = {
+                                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                    Text(crashReportData, fontSize = 11.sp)
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = {
+                                    clipboardManager.setText(AnnotatedString(crashReportData))
+                                    crashSaveStatus = "Copied full log to clipboard"
+                                }) { Text("Copy Log") }
+                            },
+                            dismissButton = {
+                                Row {
+                                    TextButton(onClick = {
+                                        try {
+                                            val outFile = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "ggps4_crash_log.txt")
+                                            outFile.writeText(crashReportData, Charsets.UTF_8)
+                                            crashSaveStatus = "Saved: ${outFile.absolutePath}"
+                                        } catch (e: Exception) {
+                                            crashSaveStatus = "Save failed: ${e.message}"
+                                        }
+                                        showFullCrashLog = false
+                                    }) { Text("Save .txt") }
+                                    TextButton(onClick = { showFullCrashLog = false }) { Text("Close") }
+                                }
+                            }
+                        )
+                    }
+                    // --- TAPPABLE FULL CRASH LOG END ---
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
