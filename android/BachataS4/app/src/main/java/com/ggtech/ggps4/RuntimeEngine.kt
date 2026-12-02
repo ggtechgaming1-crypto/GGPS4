@@ -57,8 +57,8 @@ object RuntimeEngine {
         if (!cfg.exists()) return
         try {
             var txt = cfg.readText()
-            txt = Regex("(?m)^screenWidth\s*=\s*\d+").replace(txt, "screenWidth = $width")
-            txt = Regex("(?m)^screenHeight\s*=\s*\d+").replace(txt, "screenHeight = $height")
+            txt = Regex("""(?m)^screenWidth\s*=\s*\d+""").replace(txt, "screenWidth = $width")
+            txt = Regex("""(?m)^screenHeight\s*=\s*\d+""").replace(txt, "screenHeight = $height")
             cfg.writeText(txt)
         } catch (_: Exception) {}
     }
