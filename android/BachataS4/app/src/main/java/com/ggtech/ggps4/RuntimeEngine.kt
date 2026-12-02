@@ -201,6 +201,7 @@ object RuntimeEngine {
         val shadps4Bin = File(runtimeRoot, "bin/shadps4")
         val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
         val hostLoader = File(nativeLibDir, "libbachata_host_loader.so")
+        val seccompShim = File(nativeLibDir, "libggps4_seccomp.so")
 
         if (!box64Bin.exists() || !shadps4Bin.exists()) {
             onLog("[ERROR] Missing host/box64 or bin/shadps4. Import runtime.zip first.")
@@ -224,6 +225,8 @@ object RuntimeEngine {
 
         val cmd = listOf(
             hostLoader.absolutePath,
+            "--library-path",
+            hostLibDir,
             "--library-path",
             hostLibDir,
             box64Bin.absolutePath,
