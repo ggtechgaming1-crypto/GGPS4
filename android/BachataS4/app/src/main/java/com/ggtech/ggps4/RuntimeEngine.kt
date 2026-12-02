@@ -529,7 +529,7 @@ object RuntimeEngine {
                 )
                 val shadLog = logCandidates.firstOrNull { it.exists() }
                 if (shadLog != null) {
-                    shadLog.readLines().takeLast(35).forEach { onLog("[shadPS4] $it") }
+                    shadLog.readLines().takeLast(120).forEach { onLog("[shadPS4] $it") }
                 }
                 onLog("[GGPS4] Process exited with code $code")
                 onExit(code)
