@@ -823,7 +823,16 @@ fun Ggps4Screen() {
                                     10 -> "USER_REQUESTED"
                                     else -> "REASON_${info.reason}"
                                 }
-                                "• $rName | sig=${info.status} | RSS=${info.rss / 1024}MB | ${info.description ?: "no desc"}"
+                                val traceLines = try {
+                info.traceInputStream?.bufferedReader()?.use { br ->
+                    br.lineSequence()
+                        .filter { it.contains("backtrace:") || it.trim().startsWith("#0") || it.contains("signal 11") || it.contains("Abort message") }
+                        .take(7)
+                        .joinToString("\n")
+                } ?: ""
+            } catch (_: Exception) { "" }
+            "• $rName | sig=${info.status} | RSS=${info.rss / 1024}MB | ${info.description ?: "no desc"}" +
+                if (traceLines.isNotBlank()) "\n$traceLines" else ""
                             }
                         } else "Requires Android 11+"
                     }
