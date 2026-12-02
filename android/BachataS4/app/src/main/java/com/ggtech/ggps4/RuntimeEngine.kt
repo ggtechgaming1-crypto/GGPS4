@@ -53,14 +53,47 @@ object RuntimeEngine {
     }
 
     private fun applyResolutionToShadPs4Config(runtimeRoot: File, width: Int, height: Int) {
-        val cfg = File(runtimeRoot, ".config/shadPS4/config.toml")
-        if (!cfg.exists()) return
-        try {
-            var txt = cfg.readText()
-            txt = Regex("""(?m)^screenWidth\s*=\s*\d+""").replace(txt, "screenWidth = $width")
-            txt = Regex("""(?m)^screenHeight\s*=\s*\d+""").replace(txt, "screenHeight = $height")
-            cfg.writeText(txt)
-        } catch (_: Exception) {}
+        val targets = listOf(
+            File(runtimeRoot, ".config/shadPS4/config.toml"),
+            File(runtimeRoot, ".local/share/shadPS4/config.toml"),
+            File(runtimeRoot, "user/config.toml")
+        )
+        val defaultToml = """
+            [General]
+            logFilter = ""
+            logType = "sync"
+            isPS4Pro = false
+            showSplash = false
+            sideTrophy = "right"
+
+            [GPU]
+            screenWidth = $width
+            screenHeight = $height
+            nullGpu = false
+            copyGPUBuffers = false
+            vblankDivider = 1
+
+            [Vulkan]
+            gpuId = -1
+            validation = false
+            validationGpu = false
+            rdocEnable = false
+            crashDiagnostics = false
+        """.trimIndent() + "\n"
+
+        for (cfg in targets) {
+            try {
+                cfg.parentFile?.mkdirs()
+                if (!cfg.exists()) {
+                    cfg.writeText(defaultToml)
+                } else {
+                    var txt = cfg.readText()
+                    txt = Regex("""(?m)^screenWidth\s*=\s*\d+""").replace(txt, "screenWidth = $width")
+                    txt = Regex("""(?m)^screenHeight\s*=\s*\d+""").replace(txt, "screenHeight = $height")
+                    cfg.writeText(txt)
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     fun getDriverMode(context: Context): String {
@@ -419,8 +452,11 @@ object RuntimeEngine {
                 env["BOX64_LOG"] = "1"
                 env["BOX64_NOBANNER"] = "0"
                 env["BOX64_DYNAREC"] = "1"
-                env["BOX64_DYNAREC_SAFEFLAGS"] = "1"
-                env["BOX64_DYNAREC_STRONGMEM"] = "1"
+                env["BOX64_DYNAREC_SAFEFLAGS"] = "2"
+                env["BOX64_DYNAREC_STRONGMEM"] = "2"
+                env["BOX64_DYNAREC_BIGBLOCK"] = "0"
+                env["BOX64_DYNAREC_CALLRET"] = "0"
+                env["BOX64_DYNAREC_FORWARD"] = "128"
                 env["BOX64_VULKAN"] = "1"
                 env["DISPLAY"] = "127.0.0.1:0"
                 env["SDL_VIDEODRIVER"] = "x11"
@@ -439,6 +475,14 @@ object RuntimeEngine {
                     onLog(line)
                 }
                 val code = proc.waitFor()
+                val logCandidates = listOf(
+                    File(runtimeRoot, "user/log/shad_log.txt"),
+                    File(runtimeRoot, ".local/share/shadPS4/log/shad_log.txt")
+                )
+                val shadLog = logCandidates.firstOrNull { it.exists() }
+                if (shadLog != null) {
+                    shadLog.readLines().takeLast(20).forEach { onLog("[shadPS4] $it") }
+                }
                 onLog("[GGPS4] Process exited with code $code")
                 onExit(code)
             } catch (e: Exception) {
