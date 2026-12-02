@@ -66,42 +66,42 @@ jobs:
           git clone https://github.com/JICA98/vortek.git vortek-server
           git -C vortek-server checkout df8183df5c2b024f116a5f796a9e4147aa696cd0
 
-          python3 -c '
-          import pathlib
-          pathlib.Path("winlator/include").mkdir(parents=True, exist_ok=True)
-          pathlib.Path("winlator/include/winlator.h").write_text("""#ifndef WINLATOR_H
-          #define WINLATOR_H
-          #include <stddef.h>
-          #include <stdint.h>
-          #include <stdbool.h>
-          #include <stdlib.h>
-          #include <string.h>
-          #include <stdio.h>
-          #include <unistd.h>
-          #include <pthread.h>
-          #include "arrays.h"
-          #include "ring_buffer.h"
-          #include "socket_utils.h"
-          #include "string_utils.h"
-          #include "thread_pool.h"
-          #define MEMFREE(p) do { if (p) { free(p); (p) = NULL; } } while (0)
-          #define CLOSEFD(fd) do { if ((fd) >= 0) { close(fd); (fd) = -1; } } while (0)
-          #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
-          #endif
-          """)
-          pathlib.Path("vortek-server/src/ahb_bridge.c").write_text("""#include <jni.h>
-          #include <stdint.h>
-          #include <android/hardware_buffer_jni.h>
-          JNIEXPORT jlong JNICALL Java_com_winlator_xenvironment_components_VortekRendererComponent_nativeGetHardwareBufferPtr(JNIEnv* env, jobject thiz, jobject hardwareBuffer) {
-              (void)thiz;
-              if (!hardwareBuffer) return 0;
-              AHardwareBuffer* ahb = AHardwareBuffer_fromHardwareBuffer(env, hardwareBuffer);
-              if (!ahb) return 0;
-              AHardwareBuffer_acquire(ahb);
-              return (jlong)(intptr_t)ahb;
-          }
-          """)
-          '
+          mkdir -p winlator/include
+          {
+            echo "#ifndef WINLATOR_H"
+            echo "#define WINLATOR_H"
+            echo "#include <stddef.h>"
+            echo "#include <stdint.h>"
+            echo "#include <stdbool.h>"
+            echo "#include <stdlib.h>"
+            echo "#include <string.h>"
+            echo "#include <stdio.h>"
+            echo "#include <unistd.h>"
+            echo "#include <pthread.h>"
+            echo "#include <jni.h>"
+            for h in winlator/include/*.h; do
+              b=$(basename "$h")
+              [ "$b" != "winlator.h" ] && echo "#include \"$b\""
+            done
+            echo "#define MEMFREE(p) do { if (p) { free(p); (p) = NULL; } } while (0)"
+            echo "#define CLOSEFD(fd) do { if ((fd) >= 0) { close(fd); (fd) = -1; } } while (0)"
+            echo "#define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))"
+            echo "#endif"
+          } > winlator/include/winlator.h
+
+          {
+            echo "#include <jni.h>"
+            echo "#include <stdint.h>"
+            echo "#include <android/hardware_buffer_jni.h>"
+            echo "JNIEXPORT jlong JNICALL Java_com_winlator_xenvironment_components_VortekRendererComponent_nativeGetHardwareBufferPtr(JNIEnv* env, jobject thiz, jobject hardwareBuffer) {"
+            echo "    (void)thiz;"
+            echo "    if (!hardwareBuffer) return 0;"
+            echo "    AHardwareBuffer* ahb = AHardwareBuffer_fromHardwareBuffer(env, hardwareBuffer);"
+            echo "    if (!ahb) return 0;"
+            echo "    AHardwareBuffer_acquire(ahb);"
+            echo "    return (jlong)(intptr_t)ahb;"
+            echo "}"
+          } > vortek-server/src/ahb_bridge.c
           sed -i 's|src/timeline_semaphore.c)|src/timeline_semaphore.c src/ahb_bridge.c)|' vortek-server/CMakeLists.txt
 
           cmake -S libadrenotools -B build-adreno -G Ninja \
@@ -124,6 +124,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-31 \
+            -DCMAKE_C_FLAGS="-w" \
             -DCMAKE_SHARED_LINKER_FLAGS="-L$JNILIBS"
           cmake --build build-vortek
           cp -v build-vortek/libvortekrenderer.so "$JNILIBS/libvortekrenderer.so"
