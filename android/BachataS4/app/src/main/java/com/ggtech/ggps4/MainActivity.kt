@@ -891,7 +891,7 @@ fun Ggps4Screen() {
                                     val traceStr = try {
                                         info.traceInputStream?.use { ins ->
                                             val bytes = ins.readBytes()
-                                            val printable = bytes.map { b -> if (b in 32..126 || b == 10 || b == 13) b.toInt().toChar() else ' ' }.joinToString("")
+                                            val printable = bytes.map { b -> if (b in 32..126 || b.toInt() == 10 || b.toInt() == 13) b.toInt().toChar() else ' ' }.joinToString("")
                                             val tokens = Regex("[A-Za-z0-9_./+:-]{4,}").findAll(printable).map { it.value }.toList()
                                             "TraceBytes=${bytes.size}\n" + tokens.take(250).joinToString(" ")
                                         } ?: "No trace stream"
