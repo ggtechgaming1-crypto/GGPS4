@@ -18,7 +18,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
 class VortekOptions {
-    @JvmField var exposedDeviceExtensions: Array<String>? = null
+    @JvmField var exposedDeviceExtensions: Array<String> = emptyArray()
     @JvmField var vkMaxVersion: Int = (1 shl 22) or (3 shl 12)
     @JvmField var maxDeviceMemory: Short = 4096
     @JvmField var imageCacheSize: Short = 256
