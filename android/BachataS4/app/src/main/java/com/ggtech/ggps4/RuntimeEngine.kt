@@ -252,6 +252,9 @@ object RuntimeEngine {
                 env["BOX64_DYNAREC_SAFEFLAGS"] = "1"
                 env["BOX64_DYNAREC_STRONGMEM"] = "1"
                 env["BOX64_VULKAN"] = "1"
+                env["DISPLAY"] = "127.0.0.1:0"
+                env["SDL_VIDEODRIVER"] = "x11"
+                env["XDG_SESSION_TYPE"] = "x11"
                 val vortekIcd = File(runtimeRoot, "host/share/vulkan/icd.d/vortek_icd.json")
                 if (vortekIcd.exists()) {
                     env["VK_ICD_FILENAMES"] = vortekIcd.absolutePath
