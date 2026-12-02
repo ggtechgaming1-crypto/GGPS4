@@ -270,6 +270,37 @@ object RuntimeEngine {
         return if (report.isEmpty()) "0" else report.joinToString(", ")
     }
 
+    private fun installBundledShadPs4(context: Context, runtimeRoot: File): String {
+        val binDir = File(runtimeRoot, "bin").apply { mkdirs() }
+        val dstBin = File(binDir, "shadps4")
+        val stampFile = File(binDir, "shadps4.sha256")
+        return try {
+            val expectedSha = context.assets.open("shadps4/shadps4.sha256").bufferedReader().use { it.readText().trim() }
+            val currentSha = if (stampFile.exists()) stampFile.readText().trim() else ""
+            if (dstBin.exists() && expectedSha.isNotEmpty() && currentSha == expectedSha) {
+                dstBin.setExecutable(true, false)
+                "Updated shadPS4 (FIOS2 LLE+HLE ready)"
+            } else {
+                val tmpBin = File(binDir, "shadps4.tmp")
+                context.assets.open("shadps4/shadps4.gz").use { raw ->
+                    java.util.zip.GZIPInputStream(raw).use { gz ->
+                        FileOutputStream(tmpBin).use { out ->
+                            gz.copyTo(out, 65536)
+                        }
+                    }
+                }
+                tmpBin.setExecutable(true, false)
+                if (dstBin.exists()) dstBin.delete()
+                tmpBin.renameTo(dstBin)
+                dstBin.setExecutable(true, false)
+                stampFile.writeText(expectedSha)
+                "Upgraded shadPS4 core (${dstBin.length() / (1024 * 1024)} MB, FIOS2 LLE+HLE)"
+            }
+        } catch (e: Exception) {
+            "Bundled shadPS4 skipped (${e.message})"
+        }
+    }
+
     private fun installBundledVortekClient(context: Context, runtimeRoot: File): File {
         val hostLibDir = File(runtimeRoot, "host/lib").apply { mkdirs() }
         val vortekSo = File(hostLibDir, "libvulkan_vortek.so")
@@ -352,6 +383,7 @@ object RuntimeEngine {
         ensureRuntimeLinks(context, runtimeRoot)
         val patchSummary = patchHostSeccompSyscalls(runtimeRoot)
         val vortekIcd = installBundledVortekClient(context, runtimeRoot)
+        val shadCoreStatus = installBundledShadPs4(context, runtimeRoot)
         val installedTurnip = getInstalledTurnipDriver(context)
         val turnipDriver = if (getDriverMode(context) == "turnip") installedTurnip else null
 
@@ -413,6 +445,7 @@ object RuntimeEngine {
         Thread {
             try {
                 onLog("[GGPS4] Seccomp: $patchSummary | Turnip: ${turnipDriver?.name ?: "System Vulkan"}")
+                onLog("[GGPS4] Core: $shadCoreStatus")
                 val gameRootDir = game.ebootFile.parentFile
                 val gameSceModDir = if (gameRootDir != null) File(gameRootDir, "sce_module") else null
                 val sysModTargets = listOf(
