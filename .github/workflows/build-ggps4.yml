@@ -30,18 +30,31 @@ jobs:
           node runtime/scripts/install-host-jnilibs.mjs
           ls -lh android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a/
 
+      - name: Cache Native Binaries (Seccomp + Vortek + Adrenotools)
+        id: cache-native
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a
+            android/BachataS4/app/src/main/jniLibs/arm64-v8a
+            android/BachataS4/app/src/main/assets/vortek/libvulkan_vortek.so
+          key: ggps4-native-v1-${{ hashFiles('runtime/**', 'android/BachataS4/core/runtime/src/main/cpp/**', 'android/BachataS4/app/src/main/cpp/**') }}
+
       - name: Install Cross-Compilers & Vulkan Headers
+        if: steps.cache-native.outputs.cache-hit != 'true'
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true update -qq
           sudo apt-get -o Acquire::ForceIPv4=true install -y -qq gcc-aarch64-linux-gnu libx11-dev libvulkan-dev cmake ninja-build patchelf
 
       - name: Build ARM64 Seccomp Shim (libggps4_seccomp.so)
+        if: steps.cache-native.outputs.cache-hit != 'true'
         run: |
           aarch64-linux-gnu-gcc -shared -fPIC -O2 \
             runtime/patches/ggps4_seccomp_shim.c \
             -o android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a/libggps4_seccomp.so
 
       - name: Build Vortek Client (libvulkan_vortek.so) into APK Assets
+        if: steps.cache-native.outputs.cache-hit != 'true'
         run: |
           bash runtime/scripts/vendor-vortek.sh
           bash runtime/scripts/build-vortek-client.sh
@@ -50,6 +63,7 @@ jobs:
           ls -lh android/BachataS4/app/src/main/assets/vortek/
 
       - name: Build Vortek Server + Adrenotools (libvortekrenderer.so & libadrenotools.so)
+        if: steps.cache-native.outputs.cache-hit != 'true'
         run: |
           NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)}"
           echo "Using NDK: $NDK_DIR"
@@ -275,6 +289,16 @@ jobs:
           STUBEOF
           javac /tmp/cn-stub/dalvik/annotation/optimization/CriticalNative.java
           jar cf android/BachataS4/app/compile-libs/critical-native-stub.jar -C /tmp/cn-stub dalvik/annotation/optimization/CriticalNative.class
+
+      - name: Cache Gradle Packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-v1-${{ hashFiles('android/BachataS4/**/*.gradle*', 'android/BachataS4/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-v1-
 
       - name: Generate Gradle Wrapper & Build GGPS4 APK
         working-directory: android/BachataS4
