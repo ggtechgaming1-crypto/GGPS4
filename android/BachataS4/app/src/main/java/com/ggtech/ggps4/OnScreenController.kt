@@ -276,7 +276,7 @@ fun BachataOnScreenController(
     val globalScale = config.scale.coerceIn(0.75f, 1.3f)
 
     @Composable
-    fun EditableSlot(
+    fun BoxScope.EditableSlot(
         id: String,
         alignment: Alignment,
         basePadding: PaddingValues = PaddingValues(0.dp),
