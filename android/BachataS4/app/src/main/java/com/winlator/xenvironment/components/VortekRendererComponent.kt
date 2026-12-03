@@ -63,6 +63,7 @@ class VortekRendererComponent(
     private var serverFd: FileDescriptor? = null
     private var serverThread: Thread? = null
     private val windowBuffers = ConcurrentHashMap<Int, HardwareBuffer>()
+    private val bufferLock = Any()
 
     private external fun initVulkanWrapper(nativeLibraryDir: String, libvulkanPath: String?)
     private external fun createVkContext(clientFd: Int, options: VortekOptions): Long
@@ -144,18 +145,31 @@ class VortekRendererComponent(
                         output.flush()
                         onLog("[Vortek] Handshake OK (BTVK v1.0)")
                     }
+                    payloadLen < 0 || payloadLen > 64 * 1024 * 1024 -> {
+                        onLog("[Vortek] Invalid payloadLen=$payloadLen, closing client cleanly")
+                        break
+                    }
                     rawCode == REQUEST_CODE_CREATE_CONTEXT -> {
                         if (payloadLen > 0) {
                             val skip = ByteArray(payloadLen)
                             input.readFully(skip)
                         }
+                        if (contextPtr != 0L) {
+                            try { destroyVkContext(contextPtr) } catch (_: Exception) {}
+                            contextPtr = 0L
+                        }
                         contextPtr = createVkContext(rawFd, VortekOptions())
                         onLog("[Vortek] VkContext created (ptr=0x${contextPtr.toString(16)})")
+                        if (contextPtr == 0L) break
                     }
                     (rawCode ushr 16) == REQUEST_CODE_SEND_EXTRA_DATA -> {
                         val requestId = rawCode and 0xFFFF
                         if (contextPtr != 0L) {
-                            handleExtraDataRequest(contextPtr, requestId, payloadLen)
+                            val ok = handleExtraDataRequest(contextPtr, requestId, payloadLen)
+                            if (!ok) {
+                                onLog("[Vortek] ExtraData request=$requestId failed, stopping client loop")
+                                break
+                            }
                         } else if (payloadLen > 0) {
                             val discard = ByteArray(payloadLen)
                             input.readFully(discard)
@@ -186,22 +200,43 @@ class VortekRendererComponent(
 
     @Suppress("unused")
     fun getWindowHardwareBuffer(windowId: Int, useHALPixelFormatBGRA8888: Boolean): Long {
-        windowBuffers[windowId]?.close()
-        val usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
-            HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
-            HardwareBuffer.USAGE_COMPOSER_OVERLAY or
-            HardwareBuffer.USAGE_CPU_READ_OFTEN
-        val hb = HardwareBuffer.create(surfaceWidth, surfaceHeight, HardwareBuffer.RGBA_8888, 1, usage)
-        windowBuffers[windowId] = hb
-        return nativeGetHardwareBufferPtr(hb)
+        return synchronized(bufferLock) {
+            try {
+                val existing = windowBuffers[windowId]
+                if (existing != null && !existing.isClosed) {
+                    return@synchronized nativeGetHardwareBufferPtr(existing)
+                }
+                val w = surfaceWidth.coerceAtLeast(64)
+                val h = surfaceHeight.coerceAtLeast(64)
+                val usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
+                    HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
+                    HardwareBuffer.USAGE_COMPOSER_OVERLAY or
+                    HardwareBuffer.USAGE_CPU_READ_OFTEN
+                val hb = HardwareBuffer.create(w, h, HardwareBuffer.RGBA_8888, 1, usage)
+                windowBuffers[windowId] = hb
+                nativeGetHardwareBufferPtr(hb)
+            } catch (t: Throwable) {
+                onLog("[Vortek] getWindowHardwareBuffer error: ${t.message}")
+                0L
+            }
+        }
     }
 
     @Suppress("unused")
     fun updateWindowContent(windowId: Int) {
-        val hb = windowBuffers[windowId] ?: return
-        val hwBmp = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB)) ?: return
-        val swBmp = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
-        hwBmp.recycle()
+        val swBmp = synchronized(bufferLock) {
+            try {
+                val hb = windowBuffers[windowId] ?: return
+                if (hb.isClosed) return
+                val hwBmp = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB)) ?: return
+                val copy = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
+                hwBmp.recycle()
+                copy
+            } catch (t: Throwable) {
+                onLog("[Vortek] updateWindowContent error: ${t.message}")
+                null
+            }
+        }
         if (swBmp != null) {
             onFrameReady(swBmp)
         }
@@ -212,8 +247,10 @@ class VortekRendererComponent(
         serverLocalSocket?.let { try { it.close() } catch (_: Exception) {} }
         serverLocalSocket = null
         serverFd = null
-        windowBuffers.values.forEach { try { it.close() } catch (_: Exception) {} }
-        windowBuffers.clear()
+        synchronized(bufferLock) {
+            windowBuffers.values.forEach { try { if (!it.isClosed) it.close() } catch (_: Exception) {} }
+            windowBuffers.clear()
+        }
         if (socketFile.exists()) socketFile.delete()
     }
 }
