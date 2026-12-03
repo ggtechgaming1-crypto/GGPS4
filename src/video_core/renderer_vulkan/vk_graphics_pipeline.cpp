@@ -298,7 +298,15 @@ GraphicsPipeline::GraphicsPipeline(
         if (color_scaled_min_max || alpha_scaled_min_max) {
             LOG_WARNING(
                 Render_Vulkan,
-                "Unimplemented use of min/max blend op with blend factor not equal to one.");
+                "Unimplemented use of min/max blend op with blend factor not equal to one; forcing eOne.");
+            if (color_scaled_min_max) {
+                src_color = vk::BlendFactor::eOne;
+                dst_color = vk::BlendFactor::eOne;
+            }
+            if (alpha_scaled_min_max) {
+                src_alpha = vk::BlendFactor::eOne;
+                dst_alpha = vk::BlendFactor::eOne;
+            }
         }
 
         attachments[i] = vk::PipelineColorBlendAttachmentState{
@@ -370,8 +378,10 @@ GraphicsPipeline::GraphicsPipeline(
         .layout = *pipeline_layout,
     };
 
+    LOG_INFO(Render_Vulkan, "GGPS4_PIPE_TRACE: entering createGraphicsPipelineUnique");
     auto [pipeline_result, pipe] =
-        device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+        device.createGraphicsPipelineUnique(VK_NULL_HANDLE, pipeline_info);
+    LOG_INFO(Render_Vulkan, "GGPS4_PIPE_TRACE: exited createGraphicsPipelineUnique");
     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);
