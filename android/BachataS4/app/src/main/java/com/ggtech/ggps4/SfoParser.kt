@@ -9,29 +9,139 @@ data class Ps4Game(
     val titleId: String,
     val title: String,
     val gameDir: File,
-    val ebootFile: File
+    val ebootFile: File,
+    val appVer: String = ""
+)
+
+data class Ps4Patch(
+    val titleId: String,
+    val title: String,
+    val appVer: String,
+    val patchDir: File,
+    val hasEboot: Boolean,
+    val hasSceSys: Boolean
 )
 
 object SfoParser {
+    private fun isPatchOrModFolderName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.contains("-patch") || lower.contains("-update") || lower.contains("-mods")
+    }
+
+    private fun readSfoInDir(dir: File): Map<String, String> {
+        val sfo = File(dir, "sce_sys/param.sfo").takeIf { it.exists() }
+            ?: File(dir, "param.sfo").takeIf { it.exists() }
+        return if (sfo != null) parseSfo(sfo) else emptyMap()
+    }
+
     fun scanGames(rootDir: File): List<Ps4Game> {
         if (!rootDir.exists() || !rootDir.isDirectory) return emptyList()
         val games = mutableListOf<Ps4Game>()
         val candidates = mutableListOf<File>()
-        if (File(rootDir, "eboot.bin").exists()) candidates.add(rootDir)
-        rootDir.listFiles()?.filter { it.isDirectory }?.forEach { sub ->
-            if (File(sub, "eboot.bin").exists()) candidates.add(sub)
+
+        if (File(rootDir, "eboot.bin").exists()) {
+            candidates.add(rootDir)
         }
+        rootDir.listFiles()
+            ?.filter { it.isDirectory && !isPatchOrModFolderName(it.name) }
+            ?.sortedBy { it.name.lowercase() }
+            ?.forEach { sub ->
+                if (File(sub, "eboot.bin").exists()) {
+                    candidates.add(sub)
+                }
+            }
 
         for (dir in candidates) {
             val eboot = File(dir, "eboot.bin")
-            val sfo = File(dir, "sce_sys/param.sfo").takeIf { it.exists() }
-                ?: File(dir, "param.sfo").takeIf { it.exists() }
-            val parsed = if (sfo != null) parseSfo(sfo) else emptyMap()
-            val titleId = parsed["TITLE_ID"] ?: dir.name
-            val title = parsed["TITLE"] ?: dir.name
-            games.add(Ps4Game(titleId, title, dir, eboot))
+            val parsed = readSfoInDir(dir)
+            val titleId = parsed["TITLE_ID"]?.ifBlank { null } ?: dir.name
+            val title = parsed["TITLE"]?.ifBlank { null } ?: dir.name
+            val appVer = parsed["APP_VER"] ?: parsed["VERSION"] ?: ""
+            games.add(Ps4Game(titleId, title, dir, eboot, appVer))
         }
         return games
+    }
+
+    fun inspectPatchDir(dir: File): Ps4Patch? {
+        if (!dir.exists() || !dir.isDirectory) return null
+        val hasEboot = File(dir, "eboot.bin").exists()
+        val hasSceSys = File(dir, "sce_sys").isDirectory
+        if (!hasEboot && !hasSceSys) return null
+
+        val parsed = readSfoInDir(dir)
+        val folderPrefixId = Regex("([A-Z]{4}\\d{5})", RegexOption.IGNORE_CASE)
+            .find(dir.name)?.groupValues?.getOrNull(1)?.uppercase()
+        val titleId = parsed["TITLE_ID"]?.ifBlank { null } ?: folderPrefixId ?: dir.name
+        val title = parsed["TITLE"]?.ifBlank { null } ?: dir.name
+        val appVer = parsed["APP_VER"] ?: parsed["VERSION"] ?: ""
+        return Ps4Patch(titleId, title, appVer, dir, hasEboot, hasSceSys)
+    }
+
+    fun scanPatches(rootDir: File): List<Ps4Patch> {
+        if (!rootDir.exists() || !rootDir.isDirectory) return emptyList()
+        val patches = mutableListOf<Ps4Patch>()
+
+        inspectPatchDir(rootDir)?.let { patches.add(it) }
+
+        rootDir.listFiles()
+            ?.filter { it.isDirectory && isPatchOrModFolderName(it.name) }
+            ?.sortedBy { it.name.lowercase() }
+            ?.forEach { sub ->
+                inspectPatchDir(sub)?.let { patches.add(it) }
+            }
+        return patches.distinctBy { it.patchDir.absolutePath }
+    }
+
+    fun findMatchingPatch(game: Ps4Game, customPatchPath: String?): Ps4Patch? {
+        val tid = game.titleId.uppercase()
+
+        if (!customPatchPath.isNullOrBlank()) {
+            val customDir = File(customPatchPath.trim())
+            if (customDir.exists() && customDir.isDirectory) {
+                val direct = inspectPatchDir(customDir)
+                if (direct != null) {
+                    val sameAsBase = direct.patchDir.canonicalPath == game.gameDir.canonicalPath
+                    if (!sameAsBase && (direct.titleId.equals(tid, ignoreCase = true) ||
+                                customDir.name.contains(tid, ignoreCase = true) ||
+                                isPatchOrModFolderName(customDir.name))) {
+                        return direct
+                    }
+                }
+                val subMatch = customDir.listFiles()
+                    ?.filter { it.isDirectory && it.canonicalPath != game.gameDir.canonicalPath }
+                    ?.sortedBy { it.name.lowercase() }
+                    ?.mapNotNull { sub ->
+                        val p = inspectPatchDir(sub) ?: return@mapNotNull null
+                        val nameMatches = sub.name.startsWith("$tid-patch", ignoreCase = true) ||
+                            sub.name.startsWith("$tid-update", ignoreCase = true) ||
+                            (isPatchOrModFolderName(sub.name) && p.titleId.equals(tid, ignoreCase = true))
+                        if (nameMatches) p else null
+                    }
+                    ?.firstOrNull()
+                if (subMatch != null) return subMatch
+            }
+        }
+
+        val parent = game.gameDir.parentFile ?: return null
+        val exactCandidates = listOf(
+            File(parent, "${game.gameDir.name}-UPDATE"),
+            File(parent, "${game.gameDir.name}-patch"),
+            File(parent, "$tid-UPDATE"),
+            File(parent, "$tid-patch")
+        )
+        for (c in exactCandidates) {
+            inspectPatchDir(c)?.let { return it }
+        }
+        return parent.listFiles()
+            ?.filter {
+                it.isDirectory &&
+                    it.canonicalPath != game.gameDir.canonicalPath &&
+                    (it.name.startsWith("$tid-patch", ignoreCase = true) ||
+                        it.name.startsWith("$tid-update", ignoreCase = true))
+            }
+            ?.sortedBy { it.name.lowercase() }
+            ?.mapNotNull { inspectPatchDir(it) }
+            ?.firstOrNull()
     }
 
     private fun parseSfo(sfoFile: File): Map<String, String> {
@@ -43,7 +153,7 @@ object SfoParser {
                 val buf = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
                 val magic = buf.int
                 if (magic != 0x46535000) return result
-                buf.int // version
+                buf.int
                 val keyTableOffset = buf.int
                 val dataTableOffset = buf.int
                 val entriesCount = buf.int
@@ -56,7 +166,7 @@ object SfoParser {
                     val keyOffset = eBuf.short.toInt() and 0xFFFF
                     val dataFmt = eBuf.short.toInt() and 0xFFFF
                     val dataLen = eBuf.int
-                    eBuf.int // dataMaxLen
+                    eBuf.int
                     val dataOffset = eBuf.int
 
                     if (dataFmt == 0x0204 && dataLen > 0) {

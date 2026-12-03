@@ -7,6 +7,7 @@ import org.bachatas4.xserver.xconnector.XConnectorEpoll
 import org.bachatas4.xserver.xserver.ScreenInfo
 import org.bachatas4.xserver.xserver.XClientConnectionHandler
 import org.bachatas4.xserver.xserver.XClientRequestHandler
+import org.bachatas4.xserver.xserver.XKeycode
 import org.bachatas4.xserver.xserver.XServer
 import java.io.Closeable
 import java.io.InputStream
@@ -144,6 +145,20 @@ class EmbeddedX11Server(
                 output.write(buf, 0, n)
                 output.flush()
             }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun injectKeyPress(keycode: XKeycode) {
+        try {
+            xServer?.injectKeyPress(keycode)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun injectKeyRelease(keycode: XKeycode) {
+        try {
+            xServer?.injectKeyRelease(keycode)
         } catch (_: Throwable) {
         }
     }

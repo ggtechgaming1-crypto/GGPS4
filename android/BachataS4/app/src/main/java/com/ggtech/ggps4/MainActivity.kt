@@ -9,15 +9,24 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,26 +43,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.io.File
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 private val BgObsidian = Color(0xFF120608)
 private val CardCrimson = Color(0xFF1E0B0E)
@@ -65,6 +71,23 @@ private val BorderGold = Color(0xFF5A3826)
 private val TextLight = Color(0xFFF8FAFC)
 private val TextMuted = Color(0xFFCBD5E1)
 private val TextDim = Color(0xFF94A3B8)
+
+private fun resolveTreeUriToPath(uri: Uri): String? {
+    return try {
+        val docId = DocumentsContract.getTreeDocumentId(uri)
+        val parts = docId.split(":", limit = 2)
+        val type = parts[0]
+        val rel = if (parts.size > 1) parts[1].trimStart('/') else ""
+        val base = if (type.equals("primary", ignoreCase = true)) {
+            Environment.getExternalStorageDirectory().absolutePath
+        } else {
+            "/storage/$type"
+        }
+        if (rel.isEmpty()) base else "$base/$rel"
+    } catch (_: Exception) {
+        null
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,6 +111,7 @@ class MainActivity : ComponentActivity() {
 fun Ggps4Screen() {
     val context = LocalContext.current
     val activity = context as? Activity
+    val clipboardManager = LocalClipboardManager.current
     val prefs = remember { context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE) }
 
     var runtimeInstalled by remember { mutableStateOf(RuntimeEngine.isRuntimeInstalled(context)) }
@@ -100,18 +124,102 @@ fun Ggps4Screen() {
         )
     }
 
-    var gamesDirPath by remember { mutableStateOf(prefs.getString("games_dir", "/storage/emulated/0/games") ?: "/storage/emulated/0/games") }
+    // Separate Game Folder & Patch Folder states
+    var gamesDirPath by remember {
+        mutableStateOf(prefs.getString("games_dir", "/storage/emulated/0/games") ?: "/storage/emulated/0/games")
+    }
+    var patchDirPath by remember {
+        mutableStateOf(prefs.getString("patch_dir", "") ?: "")
+    }
     var games by remember { mutableStateOf(SfoParser.scanGames(File(gamesDirPath))) }
     var selectedGameIndex by remember { mutableIntStateOf(0) }
     var activeGame by remember { mutableStateOf<Ps4Game?>(null) }
     var currentFrame by remember { mutableStateOf<Bitmap?>(null) }
     val logs = remember { mutableStateListOf<String>() }
 
+    // True Real-Time FPS Tracking (directly from Vortek presented frames)
+    val frameCounter = remember { AtomicInteger(0) }
+    var realFps by remember { mutableIntStateOf(0) }
+    var realFrameMs by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(activeGame) {
+        if (activeGame == null) {
+            frameCounter.set(0)
+            realFps = 0
+            realFrameMs = 0f
+            return@LaunchedEffect
+        }
+        frameCounter.set(0)
+        var lastTime = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(500L)
+            val now = SystemClock.elapsedRealtime()
+            val dt = (now - lastTime).coerceAtLeast(1L)
+            val frames = frameCounter.getAndSet(0)
+            val fpsVal = ((frames * 1000f) / dt).roundToInt()
+            realFps = fpsVal
+            realFrameMs = if (frames > 0) dt.toFloat() / frames else 0f
+            lastTime = now
+        }
+    }
+
     var selectedTab by remember { mutableIntStateOf(0) } // 0=HOME, 1=PATCHES, 2=SETTINGS, 3=ABOUT
     var selectedRes by remember { mutableStateOf(RuntimeEngine.getSavedResolution(context)) }
-    var showFolderDialog by remember { mutableStateOf(false) }
+    var showGameFolderDialog by remember { mutableStateOf(false) }
+    var showPatchFolderDialog by remember { mutableStateOf(false) }
     var showGameSettings by remember { mutableStateOf(false) }
+    var showQuickDrawer by remember { mutableStateOf(false) }
+    var drawerStatusMsg by remember { mutableStateOf("") }
     var turnipRefreshKey by remember { mutableIntStateOf(0) }
+
+    // Settings, Patches & Controller States
+    var targetFps by remember { mutableStateOf(prefs.getString("target_fps", "60 FPS") ?: "60 FPS") }
+    var swapRB by remember { mutableStateOf(prefs.getBoolean("swap_rb", false)) }
+    var fullscreenStretch by remember { mutableStateOf(prefs.getBoolean("fullscreen_stretch", false)) }
+    var onScreenControls by remember { mutableStateOf(prefs.getBoolean("on_screen_controls", true)) }
+    var ctrlOpacity by remember { mutableStateOf(prefs.getFloat("ctrl_opacity", 0.78f)) }
+    var ctrlScale by remember { mutableStateOf(prefs.getFloat("ctrl_scale", 1.0f)) }
+    var ctrlAnalogSticks by remember { mutableStateOf(prefs.getBoolean("ctrl_analog_sticks", true)) }
+    var ctrlHaptics by remember { mutableStateOf(prefs.getBoolean("ctrl_haptics", true)) }
+    var showHudOverlay by remember { mutableStateOf(prefs.getBoolean("show_hud", true)) }
+    var showLogsFullscreen by remember { mutableStateOf(prefs.getBoolean("show_logs_fullscreen", false)) }
+    var patch60Fps by remember { mutableStateOf(prefs.getBoolean("patch_60fps", true)) }
+    var patchSkipIntro by remember { mutableStateOf(prefs.getBoolean("patch_skip_intro", true)) }
+
+    // Orientation switch: Portrait in menus, SensorLandscape ONLY during gameplay
+    LaunchedEffect(activeGame != null) {
+        activity?.requestedOrientation = if (activeGame != null) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    // Native Folder Pickers for Game Folder & Patch Folder
+    val gameFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val resolved = resolveTreeUriToPath(uri)
+            if (!resolved.isNullOrBlank()) {
+                gamesDirPath = resolved
+                prefs.edit().putString("games_dir", gamesDirPath).apply()
+                games = SfoParser.scanGames(File(gamesDirPath))
+                selectedGameIndex = 0
+                statusText = "Game folder set (${games.size} found)"
+            }
+        }
+    }
+
+    val patchFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val resolved = resolveTreeUriToPath(uri)
+            if (!resolved.isNullOrBlank()) {
+                patchDirPath = resolved
+                prefs.edit().putString("patch_dir", patchDirPath).apply()
+                statusText = "Patch folder set: ${File(patchDirPath).name}"
+            }
+        }
+    }
+
     val poolTurnipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             Thread {
@@ -129,26 +237,6 @@ fun Ggps4Screen() {
                     activity?.runOnUiThread { statusText = "Import failed: ${e.message}" }
                 }
             }.start()
-        }
-    }
-
-    // Settings & Patches states
-    var targetFps by remember { mutableStateOf(prefs.getString("target_fps", "60 FPS") ?: "60 FPS") }
-    var swapRB by remember { mutableStateOf(prefs.getBoolean("swap_rb", false)) }
-    var fullscreenStretch by remember { mutableStateOf(prefs.getBoolean("fullscreen_stretch", false)) }
-    var onScreenControls by remember { mutableStateOf(prefs.getBoolean("on_screen_controls", true)) }
-    var showHudOverlay by remember { mutableStateOf(prefs.getBoolean("show_hud", true)) }
-    var showLogsFullscreen by remember { mutableStateOf(prefs.getBoolean("show_logs_fullscreen", false)) }
-    var controllerStyle by remember { mutableStateOf(prefs.getString("controller_style", "Actions") ?: "Actions") }
-    var patch60Fps by remember { mutableStateOf(prefs.getBoolean("patch_60fps", true)) }
-    var patchSkipIntro by remember { mutableStateOf(prefs.getBoolean("patch_skip_intro", true)) }
-
-    // Switch orientation dynamically: Portrait in menus, SensorLandscape ONLY during gameplay
-    LaunchedEffect(activeGame != null) {
-        activity?.requestedOrientation = if (activeGame != null) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 
@@ -195,213 +283,469 @@ fun Ggps4Screen() {
     fun launchSelectedGame(game: Ps4Game) {
         logs.clear()
         currentFrame = null
+        frameCounter.set(0)
+        realFps = 0
+        realFrameMs = 0f
+        showQuickDrawer = false
+        drawerStatusMsg = ""
         activeGame = game
         RuntimeEngine.launchGame(
             context = context,
             game = game,
+            patchDirPath = patchDirPath.ifBlank { null },
             onLog = { line ->
                 activity?.runOnUiThread {
                     logs.add(line)
-                    if (logs.size > 250) logs.removeAt(0)
+                    if (logs.size > 350) logs.removeAt(0)
                 }
             },
             onFrameReady = { bmp ->
+                frameCounter.incrementAndGet()
                 activity?.runOnUiThread {
                     currentFrame = bmp
                 }
             },
             onExit = { _ ->
                 activity?.runOnUiThread {
-                    // Keep logs visible until user presses Stop & Exit or inspect
+                    // Keep logs inspectable until user exits via slide-out menu
                 }
             }
         )
     }
 
-    // ==================== GAMEPLAY LANDSCAPE VIEW ====================
+    // ==================== GAMEPLAY FULLSCREEN LANDSCAPE VIEW ====================
     if (activeGame != null) {
+        BackHandler(enabled = true) {
+            showQuickDrawer = !showQuickDrawer
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF090405))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(8.dp)
+                .background(Color.Black)
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            // 1. Fullscreen Vulkan Display Surface
+            val frame = currentFrame
+            if (frame != null) {
+                Image(
+                    bitmap = frame.asImageBitmap(),
+                    contentDescription = "PS4 Vulkan Display",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = if (fullscreenStretch) ContentScale.FillBounds else ContentScale.Fit
+                )
+            } else {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(AccentCrimson, CircleShape)
-                        )
+                    Text(
+                        "Booting ${activeGame!!.title} [${activeGame!!.titleId}]...",
+                        color = AccentGold,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "${selectedRes.width}×${selectedRes.height} • $activeDriverLabel",
+                        color = TextDim,
+                        fontSize = 11.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Swipe from left edge for Menu, Logs & Exit",
+                        color = TextMuted.copy(alpha = 0.7f),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            // 2. Full BachataS4-Style On-Screen DualShock 4 Controller
+            if (onScreenControls && !showLogsFullscreen) {
+                BachataOnScreenController(
+                    config = ControllerConfig(
+                        enabled = onScreenControls,
+                        opacity = ctrlOpacity,
+                        scale = ctrlScale,
+                        showAnalogSticks = ctrlAnalogSticks,
+                        hapticsEnabled = ctrlHaptics
+                    ),
+                    onKeyChange = { keycode, pressed ->
+                        RuntimeEngine.sendKey(keycode, pressed)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // 3. True Real-Time FPS & Vortek HUD (Top-Left, compact)
+            if (showHudOverlay && !showLogsFullscreen) {
+                val fpsColor = when {
+                    realFps >= 50 -> Color(0xFF4ADE80)
+                    realFps >= 25 -> AccentGold
+                    else -> Color(0xFFF87171)
+                }
+                val msStr = if (realFps > 0) String.format(Locale.US, " • %.1fms", realFrameMs) else ""
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 94.dp, top = 8.dp)
+                        .background(Color(0xB8120608), RoundedCornerShape(8.dp))
+                        .border(1.dp, BorderGold, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "VORTEK • ${selectedRes.label}",
+                        color = TextMuted,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "$realFps FPS$msStr",
+                        color = fpsColor,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
+            // 4. Optional Live Logs Overlay (Toggled from Left Slide-Out Menu)
+            if (showLogsFullscreen) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xEB0C0406))
+                        .padding(start = 24.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
+                ) {
+                    items(logs) { line ->
                         Text(
-                            text = "GGPS4 • ${activeGame!!.title} [${activeGame!!.titleId}] • ${selectedRes.label}",
-                            color = AccentGold,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (showLogsFullscreen) AccentCrimson else CardElevated)
-                                .border(1.dp, if (showLogsFullscreen) AccentGold else BorderGold, RoundedCornerShape(16.dp))
-                                .clickable {
-                                    showLogsFullscreen = !showLogsFullscreen
-                                    prefs.edit().putBoolean("show_logs_fullscreen", showLogsFullscreen).apply()
-                                }
-                                .padding(horizontal = 12.dp)
-                        ) {
-                            Text(
-                                text = if (showLogsFullscreen) "Logs: ON" else "Logs: OFF",
-                                color = if (showLogsFullscreen) Color.White else AccentGold,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                RuntimeEngine.stopGame()
-                                currentFrame = null
-                                activeGame = null
+                            text = line,
+                            color = when {
+                                line.contains("ERROR") || line.contains("FATAL") || line.contains("Failed") -> Color(0xFFF87171)
+                                line.contains("PATCH", true) -> Color(0xFF38BDF8)
+                                line.contains("WARN") || line.contains("Dialog") -> AccentGold
+                                else -> Color(0xFF4ADE80)
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentCrimson),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Text("Stop & Exit", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp
+                        )
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Main Vulkan Display Viewport + Optional Fullscreen Logs Overlay
+            // 5. Left-Edge Swipe Detector + Subtle Pull Handle Tab
+            if (!showQuickDrawer) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .background(Color.Black, RoundedCornerShape(10.dp))
-                        .border(1.dp, BorderGold, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .width(24.dp)
+                        .pointerInput(Unit) {
+                            var dragSum = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragSum = 0f },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    dragSum += dragAmount
+                                    if (dragSum > 28f) {
+                                        showQuickDrawer = true
+                                    }
+                                }
+                            )
+                        }
                 ) {
-                    val frame = currentFrame
-                    if (frame != null) {
-                        Image(
-                            bitmap = frame.asImageBitmap(),
-                            contentDescription = "PS4 Vulkan Display",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = if (fullscreenStretch) ContentScale.FillBounds else ContentScale.Fit
-                        )
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                "Waiting for Vortek Vulkan Swapchain...",
-                                color = AccentGold,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(18.dp)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
+                            .background(Color(0x991E0B0E))
+                            .border(
+                                1.dp,
+                                AccentGold.copy(alpha = 0.65f),
+                                RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp)
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                "${selectedRes.width}×${selectedRes.height} • $activeDriverLabel",
-                                color = TextDim,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-
-                    if (showHudOverlay && !showLogsFullscreen) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                                .background(Color(0xAA120608), RoundedCornerShape(6.dp))
-                                .border(1.dp, BorderGold, RoundedCornerShape(6.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "VORTEK • ${selectedRes.label} • $targetFps",
-                                color = AccentGold,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-
-                    if (showLogsFullscreen) {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xF50D0406), RoundedCornerShape(10.dp))
-                                .padding(10.dp)
-                        ) {
-                            items(logs) { line ->
-                                Text(
-                                    text = line,
-                                    color = when {
-                                        line.contains("ERROR") || line.contains("FATAL") || line.contains("Failed") -> Color(0xFFF87171)
-                                        line.contains("WARN") || line.contains("Dialog") -> AccentGold
-                                        else -> Color(0xFF4ADE80)
-                                    },
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
+                            .clickable { showQuickDrawer = true }
+                    ) {
+                        Text("›", color = AccentGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
 
-                if (onScreenControls) {
-                    Spacer(modifier = Modifier.height(6.dp))
+            // 6. Left-Edge Slide-Out Quick Menu (Controller, Logs, HUD, Settings, Exit)
+            AnimatedVisibility(
+                visible = showQuickDrawer,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x99000000))
+                        .clickable { showQuickDrawer = false }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showQuickDrawer,
+                enter = slideInHorizontally(initialOffsetX = { -it }),
+                exit = slideOutHorizontally(targetOffsetX = { -it }),
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(305.dp)
+                        .background(Color(0xF515070A))
+                        .border(1.dp, BorderGold, RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp))
+                        .pointerInput(Unit) {
+                            var dragSum = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragSum = 0f },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    dragSum += dragAmount
+                                    if (dragSum < -40f) showQuickDrawer = false
+                                }
+                            )
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("◀", "▲", "▼", "▶").forEach { btn ->
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .background(CardElevated, CircleShape)
-                                        .border(1.dp, BorderGold, CircleShape)
-                                ) {
-                                    Text(btn, color = TextLight, fontSize = 13.sp)
-                                }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeGame!!.title,
+                                color = TextLight,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${activeGame!!.titleId} • ${selectedRes.label} • $realFps FPS",
+                                color = AccentGold,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(CardElevated)
+                                .border(1.dp, BorderGold, CircleShape)
+                                .clickable { showQuickDrawer = false }
+                        ) {
+                            Text("✕", color = TextLight, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(BorderGold.copy(alpha = 0.5f))
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DrawerToggleRow(
+                            label = "On-Screen Controller",
+                            checked = onScreenControls,
+                            onCheckedChange = {
+                                onScreenControls = it
+                                prefs.edit().putBoolean("on_screen_controls", it).apply()
+                            }
+                        )
+                        DrawerToggleRow(
+                            label = "Live Logs Overlay",
+                            checked = showLogsFullscreen,
+                            onCheckedChange = {
+                                showLogsFullscreen = it
+                                prefs.edit().putBoolean("show_logs_fullscreen", it).apply()
+                            }
+                        )
+                        DrawerToggleRow(
+                            label = "Real-Time FPS HUD",
+                            checked = showHudOverlay,
+                            onCheckedChange = {
+                                showHudOverlay = it
+                                prefs.edit().putBoolean("show_hud", it).apply()
+                            }
+                        )
+                        DrawerToggleRow(
+                            label = "Fullscreen Stretch",
+                            checked = fullscreenStretch,
+                            onCheckedChange = {
+                                fullscreenStretch = it
+                                prefs.edit().putBoolean("fullscreen_stretch", it).apply()
+                            }
+                        )
+
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "CONTROLLER SETTINGS",
+                            color = AccentGold,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+
+                        DrawerToggleRow(
+                            label = "Dual Analog Sticks + L3/R3",
+                            checked = ctrlAnalogSticks,
+                            onCheckedChange = {
+                                ctrlAnalogSticks = it
+                                prefs.edit().putBoolean("ctrl_analog_sticks", it).apply()
+                            }
+                        )
+                        DrawerToggleRow(
+                            label = "Button Haptic Vibration",
+                            checked = ctrlHaptics,
+                            onCheckedChange = {
+                                ctrlHaptics = it
+                                prefs.edit().putBoolean("ctrl_haptics", it).apply()
+                            }
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(CardCrimson, RoundedCornerShape(10.dp))
+                                .border(1.dp, BorderGold, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Controller Opacity", color = TextLight, fontSize = 11.5.sp)
+                                Text("${(ctrlOpacity * 100).roundToInt()}%", color = AccentGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = ctrlOpacity,
+                                onValueChange = {
+                                    ctrlOpacity = it
+                                    prefs.edit().putFloat("ctrl_opacity", it).apply()
+                                },
+                                valueRange = 0.25f..1.0f,
+                                colors = SliderDefaults.colors(thumbColor = AccentGold, activeTrackColor = AccentCrimson)
+                            )
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Controller Scale", color = TextLight, fontSize = 11.5.sp)
+                                Text("${(ctrlScale * 100).roundToInt()}%", color = AccentGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = ctrlScale,
+                                onValueChange = {
+                                    ctrlScale = it
+                                    prefs.edit().putFloat("ctrl_scale", it).apply()
+                                },
+                                valueRange = 0.75f..1.25f,
+                                colors = SliderDefaults.colors(thumbColor = AccentGold, activeTrackColor = AccentCrimson)
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(CardElevated)
+                                    .border(1.dp, BorderGold, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        clipboardManager.setText(AnnotatedString(logs.joinToString("\n")))
+                                        drawerStatusMsg = "Copied ${logs.size} log lines"
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text("Copy Logs", color = AccentGold, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(CardElevated)
+                                    .border(1.dp, BorderGold, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        ctrlOpacity = 0.78f
+                                        ctrlScale = 1.0f
+                                        ctrlAnalogSticks = true
+                                        ctrlHaptics = true
+                                        prefs.edit()
+                                            .putFloat("ctrl_opacity", 0.78f)
+                                            .putFloat("ctrl_scale", 1.0f)
+                                            .putBoolean("ctrl_analog_sticks", true)
+                                            .putBoolean("ctrl_haptics", true)
+                                            .apply()
+                                        drawerStatusMsg = "Controller reset to default"
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text("Reset Pad", color = TextLight, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("□", "△", "✕", "○").forEach { btn ->
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .background(CardElevated, CircleShape)
-                                        .border(1.dp, BorderGold, CircleShape)
-                                ) {
-                                    Text(btn, color = AccentGold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
+
+                        if (drawerStatusMsg.isNotBlank()) {
+                            Text(drawerStatusMsg, color = Color(0xFF4ADE80), fontSize = 11.sp)
                         }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Button(
+                        onClick = {
+                            showQuickDrawer = false
+                            RuntimeEngine.stopGame()
+                            currentFrame = null
+                            activeGame = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCrimson),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                    ) {
+                        Text("■  Stop & Exit Game", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
+        return
+    }
+
+    // ==================== ADVANCED GAME SETTINGS OVERLAY ====================
+    if (showGameSettings) {
+        BackHandler(enabled = true) {
+            showGameSettings = false
+            driverMode = RuntimeEngine.getDriverMode(context)
+            turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "None Imported"
+            selectedRes = RuntimeEngine.getSavedResolution(context)
+        }
+        GameSettingsOverlay(
+            context = context,
+            game = games.getOrNull(selectedGameIndex),
+            onImportTurnipClick = { poolTurnipPicker.launch(arrayOf("application/zip", "*/*")) },
+            turnipRefreshKey = turnipRefreshKey,
+            onClose = {
+                showGameSettings = false
+                driverMode = RuntimeEngine.getDriverMode(context)
+                turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "None Imported"
+                selectedRes = RuntimeEngine.getSavedResolution(context)
+            }
+        )
         return
     }
 
@@ -414,6 +758,7 @@ fun Ggps4Screen() {
                     .fillMaxWidth()
                     .background(Color(0xFF18080B))
                     .border(1.dp, BorderGold, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                    .navigationBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
@@ -457,10 +802,10 @@ fun Ggps4Screen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            // Top App Title Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -503,7 +848,6 @@ fun Ggps4Screen() {
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Compact Runtime & Driver Status Pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -541,12 +885,14 @@ fun Ggps4Screen() {
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            val currentGame = games.getOrNull(selectedGameIndex.coerceIn(0, (games.size - 1).coerceAtLeast(0)))
+            val matchedPatch = remember(currentGame, patchDirPath) {
+                currentGame?.let { SfoParser.findMatchingPatch(it, patchDirPath.ifBlank { null }) }
+            }
+
             when (selectedTab) {
                 // ==================== TAB 0: HOME ====================
                 0 -> {
-                    val currentGame = games.getOrNull(selectedGameIndex.coerceIn(0, (games.size - 1).coerceAtLeast(0)))
-
-                    // Selected Game Hero Card
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -568,7 +914,7 @@ fun Ggps4Screen() {
                             text = if (currentGame != null) {
                                 "${currentGame.titleId} • VORTEK VULKAN + BOX64"
                             } else {
-                                "Place decrypted PS4 game (eboot.bin) in folder below"
+                                "Select Game Folder containing decrypted PS4 game (eboot.bin)"
                             },
                             color = AccentGold,
                             fontSize = 11.5.sp,
@@ -576,9 +922,22 @@ fun Ggps4Screen() {
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "📁 $gamesDirPath${if (currentGame != null) "/${currentGame.titleId}" else ""}",
+                            text = "📁 Game: ${currentGame?.gameDir?.absolutePath ?: gamesDirPath}",
                             color = TextMuted,
                             fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (matchedPatch != null) {
+                                "🧩 Patch Attached: ${matchedPatch.patchDir.name}${if (matchedPatch.appVer.isNotBlank()) " (v${matchedPatch.appVer})" else ""}"
+                            } else {
+                                "🧩 Patch: None attached (Base Game)"
+                            },
+                            color = if (matchedPatch != null) Color(0xFF4ADE80) else TextDim,
+                            fontSize = 11.sp,
+                            fontWeight = if (matchedPatch != null) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -606,7 +965,6 @@ fun Ggps4Screen() {
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        // Big Crimson LAUNCH Button
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -644,7 +1002,6 @@ fun Ggps4Screen() {
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Video & Resolution Selector Card (360p - 1080p)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -706,7 +1063,24 @@ fun Ggps4Screen() {
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Action Cards matching Reference UI
+                    CrimsonActionRow(
+                        icon = "📁",
+                        title = "Select Game Folder",
+                        subtitle = gamesDirPath,
+                        onClick = { showGameFolderDialog = true }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    CrimsonActionRow(
+                        icon = "🧩",
+                        title = "Select Patch Folder",
+                        subtitle = if (patchDirPath.isNotBlank()) patchDirPath else "Auto-detect (-patch / -UPDATE) • Tap to select custom patch",
+                        onClick = { showPatchFolderDialog = true }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     CrimsonActionRow(
                         icon = "◈",
                         title = "Vulkan Driver • $activeDriverLabel",
@@ -716,15 +1090,6 @@ fun Ggps4Screen() {
                             RuntimeEngine.setDriverMode(context, nextMode)
                             driverMode = nextMode
                         }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    CrimsonActionRow(
-                        icon = "📁",
-                        title = "Select Game Folder",
-                        subtitle = gamesDirPath,
-                        onClick = { showFolderDialog = true }
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -748,6 +1113,56 @@ fun Ggps4Screen() {
 
                 // ==================== TAB 1: PATCHES ====================
                 1 -> {
+                    SectionLabel("UPDATE / PATCH FOLDER STATUS")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CardCrimson, RoundedCornerShape(14.dp))
+                            .border(1.dp, BorderGold, RoundedCornerShape(14.dp))
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = if (matchedPatch != null) {
+                                "Active Patch: ${matchedPatch.patchDir.name}"
+                            } else {
+                                "No Patch Folder Attached"
+                            },
+                            color = if (matchedPatch != null) Color(0xFF4ADE80) else AccentGold,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = matchedPatch?.patchDir?.absolutePath
+                                ?: "Tap below to choose a PS4 update/patch folder (any folder name supported).",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { showPatchFolderDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentCrimson),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Select Patch Folder", fontSize = 11.5.sp)
+                            }
+                            if (patchDirPath.isNotBlank()) {
+                                Button(
+                                    onClick = {
+                                        patchDirPath = ""
+                                        prefs.edit().remove("patch_dir").apply()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CardElevated),
+                                    modifier = Modifier.weight(0.6f)
+                                ) {
+                                    Text("Clear", fontSize = 11.5.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
                     SectionLabel("VIDEO & PERFORMANCE")
                     Column(
                         modifier = Modifier
@@ -820,163 +1235,6 @@ fun Ggps4Screen() {
 
                 // ==================== TAB 2: SETTINGS ====================
                 2 -> {
-                    val exitDiagText = remember {
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                            val list = am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
-                            if (list.isEmpty()) "No previous exit recorded yet"
-                            else list.joinToString("\n") { info ->
-                                val rName = when (info.reason) {
-                                    2 -> "SIGNALED"
-                                    3 -> "LOW_MEMORY (OOM)"
-                                    4 -> "CRASH_JAVA"
-                                    5 -> "CRASH_NATIVE (.so)"
-                                    6 -> "ANR"
-                                    10 -> "USER_REQUESTED"
-                                    else -> "REASON_${info.reason}"
-                                }
-                                val traceLines = try {
-                info.traceInputStream?.bufferedReader()?.use { br ->
-                    br.lineSequence()
-                        .filter { it.contains("backtrace:") || it.trim().startsWith("#0") || it.contains("signal 11") || it.contains("Abort message") }
-                        .take(7)
-                        .joinToString("\n")
-                } ?: ""
-            } catch (_: Exception) { "" }
-            "• $rName | sig=${info.status} | RSS=${info.rss / 1024}MB | ${info.description ?: "no desc"}" +
-                if (traceLines.isNotBlank()) "\n$traceLines" else ""
-                            }
-                        } else "Requires Android 11+"
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF2A1418))
-                            .border(1.dp, Color(0xFFE53935), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Column {
-                            Text("LAST EXIT / CRASH DIAGNOSTIC", color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(4.dp))
-                            Text(exitDiagText, color = Color.White, fontSize = 11.sp)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                                        // --- TAPPABLE FULL CRASH LOG START ---
-                    var showFullCrashLog by remember { mutableStateOf(false) }
-                    var crashSaveStatus by remember { mutableStateOf("") }
-                    var crashReportData by remember { mutableStateOf("Loading crash report...") }
-                    val clipboardManager = LocalClipboardManager.current
-                    LaunchedEffect(Unit) {
-                        val built = withContext(Dispatchers.IO) {
-                            val sb = StringBuilder()
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                                val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                                val list = am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
-                                if (list.isEmpty()) {
-                                    sb.append("No previous exit recorded yet\n")
-                                } else {
-                                    list.forEachIndexed { idxExit, info ->
-                                        val rName = when (info.reason) {
-                                            1 -> "EXIT_SELF"
-                                            2 -> "SIGNALED"
-                                            3 -> "LOW_MEMORY (OOM)"
-                                            4 -> "CRASH_JAVA"
-                                            5 -> "CRASH_NATIVE (.so)"
-                                            6 -> "ANR"
-                                            7 -> "INITIALIZATION_FAILURE"
-                                            8 -> "PERMISSION_CHANGE"
-                                            10 -> "USER_REQUESTED"
-                                            else -> "REASON_${info.reason}"
-                                        }
-                                        sb.append("=== Exit #${idxExit + 1} ===\n")
-                                        sb.append("Reason: $rName (code=${info.reason}) | status=${info.status} | RSS=${info.rss / 1024}MB\n")
-                                        sb.append("Description: ${info.description ?: "none"}\n")
-                                        val traceStr = try {
-                                            info.traceInputStream?.use { ins ->
-                                                val bytes = ins.readBytes()
-                                                val printable = bytes.map { b -> if (b in 32..126 || b.toInt() == 10 || b.toInt() == 13) b.toInt().toChar() else ' ' }.joinToString("")
-                                                val tokens = Regex("[A-Za-z0-9_./+:-]{4,}").findAll(printable).map { it.value }
-                                                    .filter { t -> t.contains(".so") || t.contains("SIG") || t.contains("SEGV") || t.contains("ggps4", true) || t.contains("vortek", true) || t.contains("vulkan", true) || t.contains("X11", true) || t.contains("Error", true) || t.contains("Exception", true) }
-                                                    .distinct().take(80).toList()
-                                                "TraceBytes=${bytes.size}\n" + tokens.joinToString("\n")
-                                            } ?: "No trace stream"
-                                        } catch (e: Exception) { "TraceReadError: ${e.message}" }
-                                        sb.append(traceStr).append("\n\n")
-                                    }
-                                }
-                            } else {
-                                sb.append("Requires Android 11+\n")
-                            }
-                            try {
-                                val gameDir = java.io.File(android.os.Environment.getExternalStorageDirectory(), "games")
-                                val logFiles = gameDir.walkTopDown().maxDepth(3).filter { it.isFile && it.length() < 2_000_000L && (it.name.endsWith(".log", true) || it.name.endsWith(".txt", true)) }.toList()
-                                logFiles.take(3).forEach { lf ->
-                                    sb.append("--- File: ${lf.absolutePath} (${lf.length()}B) ---\n")
-                                    val tail = lf.readText(Charsets.UTF_8).lines().takeLast(60).joinToString("\n")
-                                    sb.append(tail).append("\n\n")
-                                }
-                            } catch (_: Exception) {}
-                            sb.toString().trim()
-                        }
-                        crashReportData = built
-                    }
-                    val crashSummaryLine = crashReportData.lines().firstOrNull { it.startsWith("Reason:") } ?: crashReportData.lines().firstOrNull().orEmpty()
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF2A1418))
-                            .border(1.dp, Color(0xFFE53935), RoundedCornerShape(14.dp))
-                            .clickable { showFullCrashLog = true }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Column {
-                            Text("LAST EXIT / CRASH DIAGNOSTIC (Tap for Full Log)", color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(4.dp))
-                            Text(crashSummaryLine, color = Color.White, fontSize = 11.sp)
-                            if (crashSaveStatus.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(crashSaveStatus, color = Color(0xFF80CBC4), fontSize = 11.sp)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (showFullCrashLog) {
-                        AlertDialog(
-                            onDismissRequest = { showFullCrashLog = false },
-                            title = { Text("Full Crash & Emulator Log") },
-                            text = {
-                                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                                    Text(crashReportData, fontSize = 11.sp)
-                                }
-                            },
-                            confirmButton = {
-                                Button(onClick = {
-                                    clipboardManager.setText(AnnotatedString(crashReportData))
-                                    crashSaveStatus = "Copied full log to clipboard"
-                                }) { Text("Copy Log") }
-                            },
-                            dismissButton = {
-                                Row {
-                                    TextButton(onClick = {
-                                        try {
-                                            val outFile = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "ggps4_crash_log.txt")
-                                            outFile.writeText(crashReportData, Charsets.UTF_8)
-                                            crashSaveStatus = "Saved: ${outFile.absolutePath}"
-                                        } catch (e: Exception) {
-                                            crashSaveStatus = "Save failed: ${e.message}"
-                                        }
-                                        showFullCrashLog = false
-                                    }) { Text("Save .txt") }
-                                    TextButton(onClick = { showFullCrashLog = false }) { Text("Close") }
-                                }
-                            }
-                        )
-                    }
-                    // --- TAPPABLE FULL CRASH LOG END ---
-
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -999,6 +1257,7 @@ fun Ggps4Screen() {
                             Text("›", color = AccentGold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+
                     Spacer(Modifier.height(14.dp))
                     SectionLabel("GAMEPLAY & DISPLAY")
                     CrimsonToggleCard(
@@ -1015,7 +1274,7 @@ fun Ggps4Screen() {
 
                     CrimsonToggleCard(
                         title = "On-Screen Controller",
-                        subtitle = "Virtual PlayStation buttons during landscape gameplay",
+                        subtitle = "Full DualShock 4 virtual gamepad during landscape gameplay",
                         checked = onScreenControls,
                         onCheckedChange = {
                             onScreenControls = it
@@ -1026,8 +1285,20 @@ fun Ggps4Screen() {
                     Spacer(modifier = Modifier.height(8.dp))
 
                     CrimsonToggleCard(
-                        title = "HUD — Vortek / Resolution Overlay",
-                        subtitle = "Show active renderer & resolution badge on top-left of screen",
+                        title = "Dual Analog Sticks (L3 / R3)",
+                        subtitle = "Show Left & Right virtual thumbsticks on screen",
+                        checked = ctrlAnalogSticks,
+                        onCheckedChange = {
+                            ctrlAnalogSticks = it
+                            prefs.edit().putBoolean("ctrl_analog_sticks", it).apply()
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    CrimsonToggleCard(
+                        title = "Real-Time FPS HUD",
+                        subtitle = "Show live Vortek presented FPS and frame time badge",
                         checked = showHudOverlay,
                         onCheckedChange = {
                             showHudOverlay = it
@@ -1038,37 +1309,14 @@ fun Ggps4Screen() {
                     Spacer(modifier = Modifier.height(8.dp))
 
                     CrimsonToggleCard(
-                        title = "Live Runtime Logs (Fullscreen)",
-                        subtitle = "On: Logs cover full screen • Off: Hide logs completely",
+                        title = "Start With Live Logs Open",
+                        subtitle = "Can also be toggled anytime from left slide-out gameplay menu",
                         checked = showLogsFullscreen,
                         onCheckedChange = {
                             showLogsFullscreen = it
                             prefs.edit().putBoolean("show_logs_fullscreen", it).apply()
                         }
                     )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    SectionLabel("CONTROLLER STYLE")
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("Actions", "Classic").forEach { style ->
-                            val active = controllerStyle == style
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) AccentCrimson else CardCrimson)
-                                    .border(1.dp, BorderGold, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        controllerStyle = style
-                                        prefs.edit().putString("controller_style", style).apply()
-                                    }
-                                    .padding(vertical = 12.dp)
-                            ) {
-                                Text(style, color = TextLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                        }
-                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
                     SectionLabel("VULKAN DRIVER")
@@ -1107,7 +1355,7 @@ fun Ggps4Screen() {
                     }
                 }
 
-                // ==================== TAB 3: ABOUT ====================
+                // ==================== TAB 3: ABOUT (Crash & Exit Diagnostics) ====================
                 3 -> {
                     Column(
                         modifier = Modifier
@@ -1125,6 +1373,7 @@ fun Ggps4Screen() {
                                 "• Rendering Bridge: Built-in Vortek Vulkan + Turnip Gen8",
                                 "• CPU Translation: Box64 ARM64 Dynarec",
                                 "• PS4 Core: shadPS4 Runtime Engine",
+                                "• Controller: BachataS4-Style Full DualShock 4 Overlay",
                                 "• Created by: GG TECH GAMING"
                             ).joinToString(System.lineSeparator()),
                             color = TextMuted,
@@ -1132,41 +1381,176 @@ fun Ggps4Screen() {
                             lineHeight = 19.sp
                         )
                     }
+
+                    Spacer(Modifier.height(14.dp))
+                    SectionLabel("DIAGNOSTICS & CRASH LOGS")
+
+                    var showFullCrashLog by remember { mutableStateOf(false) }
+                    var crashSaveStatus by remember { mutableStateOf("") }
+                    var crashReportData by remember { mutableStateOf("Loading crash diagnostics...") }
+
+                    LaunchedEffect(Unit) {
+                        val built = withContext(Dispatchers.IO) {
+                            val sb = StringBuilder()
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                                val list = am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
+                                if (list.isEmpty()) {
+                                    sb.append("No previous exit recorded yet\n")
+                                } else {
+                                    list.forEachIndexed { idxExit, info ->
+                                        val rName = when (info.reason) {
+                                            1 -> "EXIT_SELF"
+                                            2 -> "SIGNALED"
+                                            3 -> "LOW_MEMORY (OOM)"
+                                            4 -> "CRASH_JAVA"
+                                            5 -> "CRASH_NATIVE (.so)"
+                                            6 -> "ANR"
+                                            7 -> "INITIALIZATION_FAILURE"
+                                            8 -> "PERMISSION_CHANGE"
+                                            10 -> "USER_REQUESTED"
+                                            else -> "REASON_${info.reason}"
+                                        }
+                                        sb.append("=== Exit #${idxExit + 1} ===\n")
+                                        sb.append("Reason: $rName (code=${info.reason}) | status=${info.status} | RSS=${info.rss / 1024}MB\n")
+                                        sb.append("Description: ${info.description ?: "none"}\n")
+                                        val traceStr = try {
+                                            info.traceInputStream?.use { ins ->
+                                                val bytes = ins.readBytes()
+                                                val printable = bytes.map { b ->
+                                                    if (b in 32..126 || b.toInt() == 10 || b.toInt() == 13) b.toInt().toChar() else ' '
+                                                }.joinToString("")
+                                                val tokens = Regex("[A-Za-z0-9_./+:-]{4,}").findAll(printable).map { it.value }
+                                                    .filter { t ->
+                                                        t.contains(".so") || t.contains("SIG") || t.contains("SEGV") ||
+                                                            t.contains("ggps4", true) || t.contains("vortek", true) ||
+                                                            t.contains("vulkan", true) || t.contains("X11", true) ||
+                                                            t.contains("Error", true) || t.contains("Exception", true)
+                                                    }
+                                                    .distinct().take(80).toList()
+                                                "TraceBytes=${bytes.size}\n" + tokens.joinToString("\n")
+                                            } ?: "No trace stream"
+                                        } catch (e: Exception) { "TraceReadError: ${e.message}" }
+                                        sb.append(traceStr).append("\n\n")
+                                    }
+                                }
+                            } else {
+                                sb.append("Requires Android 11+\n")
+                            }
+                            try {
+                                val gameDir = File(gamesDirPath)
+                                val logFiles = gameDir.walkTopDown().maxDepth(3)
+                                    .filter { it.isFile && it.length() < 2_000_000L && (it.name.endsWith(".log", true) || it.name.endsWith(".txt", true)) }
+                                    .toList()
+                                logFiles.take(3).forEach { lf ->
+                                    sb.append("--- File: ${lf.absolutePath} (${lf.length()}B) ---\n")
+                                    val tail = lf.readText(Charsets.UTF_8).lines().takeLast(60).joinToString("\n")
+                                    sb.append(tail).append("\n\n")
+                                }
+                            } catch (_: Exception) {}
+                            sb.toString().trim()
+                        }
+                        crashReportData = built
+                    }
+
+                    val crashSummaryLine = crashReportData.lines().firstOrNull { it.startsWith("Reason:") }
+                        ?: crashReportData.lines().firstOrNull().orEmpty()
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF2A1418))
+                            .border(1.dp, Color(0xFFE53935), RoundedCornerShape(14.dp))
+                            .clickable { showFullCrashLog = true }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Column {
+                            Text("LAST EXIT / CRASH DIAGNOSTIC (Tap for Full Log)", color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(crashSummaryLine, color = Color.White, fontSize = 11.5.sp)
+                            if (crashSaveStatus.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(crashSaveStatus, color = Color(0xFF80CBC4), fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    if (showFullCrashLog) {
+                        AlertDialog(
+                            onDismissRequest = { showFullCrashLog = false },
+                            containerColor = CardCrimson,
+                            title = { Text("Full Crash & Emulator Log", color = AccentGold) },
+                            text = {
+                                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                    Text(crashReportData, color = TextLight, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(crashReportData))
+                                        crashSaveStatus = "Copied full log to clipboard"
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentCrimson)
+                                ) { Text("Copy Log") }
+                            },
+                            dismissButton = {
+                                Row {
+                                    TextButton(onClick = {
+                                        try {
+                                            val outFile = File(
+                                                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                                                "ggps4_crash_log.txt"
+                                            )
+                                            outFile.writeText(crashReportData, Charsets.UTF_8)
+                                            crashSaveStatus = "Saved: ${outFile.absolutePath}"
+                                        } catch (e: Exception) {
+                                            crashSaveStatus = "Save failed: ${e.message}"
+                                        }
+                                        showFullCrashLog = false
+                                    }) { Text("Save .txt", color = AccentGold) }
+                                    TextButton(onClick = { showFullCrashLog = false }) { Text("Close", color = TextMuted) }
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
     }
 
-    // Folder Edit Dialog
-    if (showGameSettings) {
-        GameSettingsOverlay(
-            context = context,
-            game = games.getOrNull(selectedGameIndex),
-            onImportTurnipClick = { poolTurnipPicker.launch(arrayOf("application/zip", "*/*")) },
-            turnipRefreshKey = turnipRefreshKey,
-            onClose = {
-                showGameSettings = false
-                driverMode = RuntimeEngine.getDriverMode(context)
-                turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "None Imported"
-                selectedRes = RuntimeEngine.getSavedResolution(context)
-            }
-        )
-        return
-    }
-
-    if (showFolderDialog) {
+    // ==================== SELECT GAME FOLDER DIALOG ====================
+    if (showGameFolderDialog) {
         var tempPath by remember { mutableStateOf(gamesDirPath) }
         AlertDialog(
-            onDismissRequest = { showFolderDialog = false },
+            onDismissRequest = { showGameFolderDialog = false },
             containerColor = CardCrimson,
-            title = { Text("PS4 Games Directory", color = AccentGold, fontWeight = FontWeight.Bold) },
+            title = { Text("Select Game Folder", color = AccentGold, fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
-                    value = tempPath,
-                    onValueChange = { tempPath = it },
-                    singleLine = true,
-                    label = { Text("Folder containing CUSAxxxxx", color = TextMuted) }
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Choose root folder containing PS4 games (e.g. /storage/emulated/0/games) or a specific game folder.",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                    Button(
+                        onClick = {
+                            showGameFolderDialog = false
+                            gameFolderPicker.launch(null)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CardElevated),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("📂 Browse Device Folders", color = AccentGold, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedTextField(
+                        value = tempPath,
+                        onValueChange = { tempPath = it },
+                        singleLine = true,
+                        label = { Text("Or enter path manually", color = TextMuted) }
+                    )
+                }
             },
             confirmButton = {
                 Button(
@@ -1175,7 +1559,7 @@ fun Ggps4Screen() {
                         prefs.edit().putString("games_dir", gamesDirPath).apply()
                         games = SfoParser.scanGames(File(gamesDirPath))
                         selectedGameIndex = 0
-                        showFolderDialog = false
+                        showGameFolderDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AccentCrimson)
                 ) {
@@ -1183,10 +1567,100 @@ fun Ggps4Screen() {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showFolderDialog = false }) {
+                TextButton(onClick = { showGameFolderDialog = false }) {
                     Text("Cancel", color = TextMuted)
                 }
             }
+        )
+    }
+
+    // ==================== SELECT PATCH FOLDER DIALOG ====================
+    if (showPatchFolderDialog) {
+        var tempPatch by remember { mutableStateOf(patchDirPath) }
+        AlertDialog(
+            onDismissRequest = { showPatchFolderDialog = false },
+            containerColor = CardCrimson,
+            title = { Text("Select Patch Folder", color = AccentGold, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Pick a specific PS4 patch folder (e.g. CUSA01715-patch gow3) or a directory containing patches. Any folder name works.",
+                        color = TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                    Button(
+                        onClick = {
+                            showPatchFolderDialog = false
+                            patchFolderPicker.launch(null)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CardElevated),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("📂 Browse Patch Folder", color = AccentGold, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedTextField(
+                        value = tempPatch,
+                        onValueChange = { tempPatch = it },
+                        singleLine = true,
+                        label = { Text("Patch folder path (blank = Auto)", color = TextMuted) }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        patchDirPath = tempPatch.trim()
+                        prefs.edit().putString("patch_dir", patchDirPath).apply()
+                        showPatchFolderDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentCrimson)
+                ) {
+                    Text("Apply", color = Color.White)
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (patchDirPath.isNotBlank()) {
+                        TextButton(onClick = {
+                            patchDirPath = ""
+                            prefs.edit().remove("patch_dir").apply()
+                            showPatchFolderDialog = false
+                        }) { Text("Clear", color = Color(0xFFF87171)) }
+                    }
+                    TextButton(onClick = { showPatchFolderDialog = false }) {
+                        Text("Cancel", color = TextMuted)
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DrawerToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardCrimson, RoundedCornerShape(10.dp))
+            .border(1.dp, BorderGold, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = TextLight, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = AccentCrimson,
+                uncheckedThumbColor = AccentGold,
+                uncheckedTrackColor = BgObsidian
+            )
         )
     }
 }
@@ -1261,7 +1735,7 @@ private fun CrimsonToggleCard(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = AccentCrimson,
                 uncheckedThumbColor = AccentGold,
-                uncheckedTrackColor = CardElevated
+                uncheckedTrackColor = BgObsidian
             )
         )
     }

@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -54,47 +55,52 @@ fun GameSettingsOverlay(
         GameConfigManager.saveConfig(context, titleId, newCfg)
     }
 
+    val isLandscape = LocalConfiguration.current.screenWidthDp >= 600
+    val sections = listOf("Runtime", "Drivers", "CPU", "Display", "Patches")
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(GsBgTop, GsBgBottom)))
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar
+            // Clean Responsive Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xFF2B2219))
-                            .border(1.dp, Color(0xFF4A3B2A), RoundedCornerShape(20.dp))
-                            .clickable { onClose() }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
-                    ) {
-                        Text("◎  Back", color = GsText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF2B2219))
+                        .border(1.dp, Color(0xFF4A3B2A), RoundedCornerShape(20.dp))
+                        .clickable { onClose() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text("← Back", color = GsText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Game Settings",
+                        color = GsText,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (game != null) {
                         Text(
-                            "Game Settings",
-                            color = GsText,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold
+                            "${game.title} (${game.titleId})",
+                            color = GsMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        if (game != null) {
-                            Text(
-                                "${game.title} (${game.titleId})",
-                                color = GsMuted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
 
@@ -108,9 +114,9 @@ fun GameSettingsOverlay(
                             cfg = preset
                             statusBanner = "Auto-Config applied for ${game?.titleId ?: "Global"} (Safe Boot)"
                         }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
-                    Text("⚡ AUTO-CONFIG", color = GsGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("⚡ Auto", color = GsGold, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -128,64 +134,86 @@ fun GameSettingsOverlay(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Main Split Layout
-            Row(modifier = Modifier.fillMaxSize()) {
-                // Left Sidebar
-                val sections = listOf(
-                    "Runtime",
-                    "Drivers",
-                    "CPU",
-                    "Display",
-                    "Patches"
-                )
-                Column(
+            if (!isLandscape) {
+                Row(
                     modifier = Modifier
-                        .width(140.dp)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     sections.forEachIndexed { idx, label ->
                         val selected = activeSection == idx
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) GsCardActive else Color.Transparent)
+                                .background(if (selected) GsCardActive else Color(0xFF1F160E))
+                                .border(1.dp, if (selected) GsGold else Color(0xFF3A2B1D), RoundedCornerShape(12.dp))
                                 .clickable { activeSection = idx }
-                                .padding(horizontal = 10.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(18.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(if (selected) GsGold else Color.Transparent)
-                            )
-                            Spacer(Modifier.width(10.dp))
                             Text(
                                 label,
-                                color = if (selected) GsText else GsMuted,
-                                fontSize = 14.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                color = if (selected) GsGold else GsMuted,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+            }
 
-                // Vertical Divider
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(Color(0xFF36281A))
-                )
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (isLandscape) {
+                    Column(
+                        modifier = Modifier
+                            .width(136.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        sections.forEachIndexed { idx, label ->
+                            val selected = activeSection == idx
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) GsCardActive else Color.Transparent)
+                                    .clickable { activeSection = idx }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(18.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(if (selected) GsGold else Color.Transparent)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    label,
+                                    color = if (selected) GsText else GsMuted,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
 
-                // Right Content Pane
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(Color(0xFF36281A))
+                    )
+                }
+
                 Column(
                     modifier = Modifier
                         .weight(1f)

@@ -1,5 +1,7 @@
 package com.ggtech.ggps4
 
+import org.bachatas4.xserver.xserver.XKeycode
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -375,9 +377,15 @@ object RuntimeEngine {
         installBundledVortekClient(context, runtimeRoot)
     }
 
+    fun sendKey(keycode: XKeycode, pressed: Boolean) {
+        val srv = embeddedX11 ?: return
+        if (pressed) srv.injectKeyPress(keycode) else srv.injectKeyRelease(keycode)
+    }
+
     fun launchGame(
         context: Context,
         game: Ps4Game,
+        patchDirPath: String? = null,
         onLog: (String) -> Unit,
         onFrameReady: (Bitmap) -> Unit = {},
         onExit: (Int) -> Unit
@@ -453,6 +461,15 @@ object RuntimeEngine {
             try {
                 onLog("[GGPS4] Seccomp: $patchSummary | Turnip: ${turnipDriver?.name ?: "System Vulkan"}")
                 onLog("[GGPS4] Core: $shadCoreStatus")
+                val resolvedPatch = SfoParser.findMatchingPatch(game, patchDirPath)
+                onLog("[GGPS4-PATCH] Game Folder: ${game.gameDir.absolutePath} (TITLE_ID=${game.titleId}, VER=${game.appVer.ifBlank { "base" }})")
+                onLog("[GGPS4-PATCH] Configured Patch Folder: ${patchDirPath?.ifBlank { "Auto" } ?: "Auto"}")
+                if (resolvedPatch != null) {
+                    onLog("[GGPS4-PATCH] Active Patch Matched: ${resolvedPatch.patchDir.absolutePath} (VER=${resolvedPatch.appVer.ifBlank { "unknown" }}, eboot=${if (resolvedPatch.hasEboot) "YES" else "NO"}, sce_sys=${if (resolvedPatch.hasSceSys) "YES" else "NO"})")
+                } else {
+                    onLog("[GGPS4-PATCH] No matching patch found for ${game.titleId} — launching base game")
+                }
+
                 val gameRootDir = game.ebootFile.parentFile
                 val gameSceModDir = if (gameRootDir != null) File(gameRootDir, "sce_module") else null
                 val sysModTargets = listOf(
@@ -514,6 +531,24 @@ object RuntimeEngine {
                 env["BACHATA_VORTEK_SOCKET"] = socketFile.absolutePath
                 env["BACHATA_VORTEK_LOG_LEVEL"] = "1"
                 env["BACHATA_VORTEK_HANDSHAKE"] = "1"
+                if (resolvedPatch != null) {
+                    env["GGPS4_PATCH_DIR"] = resolvedPatch.patchDir.absolutePath
+                    val patchSceMod = File(resolvedPatch.patchDir, "sce_module")
+                    if (patchSceMod.isDirectory) {
+                        val patchPrxs = patchSceMod.listFiles { f -> f.isFile && f.name.endsWith(".prx", ignoreCase = true) } ?: emptyArray()
+                        for (prx in patchPrxs) {
+                            for (dstDir in sysModTargets) {
+                                try {
+                                    dstDir.mkdirs()
+                                    prx.copyTo(File(dstDir, prx.name), overwrite = true)
+                                } catch (_: Exception) {}
+                            }
+                        }
+                        if (patchPrxs.isNotEmpty()) {
+                            onLog("[GGPS4-PATCH] Overlaid ${patchPrxs.size} patch sce_module PRX files")
+                        }
+                    }
+                }
                 if (vortekIcd.exists()) {
                     env["VK_ICD_FILENAMES"] = vortekIcd.absolutePath
                     env["VK_DRIVER_FILES"] = vortekIcd.absolutePath

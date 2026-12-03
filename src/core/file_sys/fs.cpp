@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -66,12 +68,24 @@ std::filesystem::path MntPoints::GetHostPath(std::string_view path, bool* is_rea
     const auto corrected_path_sanitized = RemoveTrailingSlashes(corrected_path);
     std::filesystem::path host_path = mount->host_path;
 
-    // Update folder is either mount + "-UPDATE" or mount + "-patch"
-    std::filesystem::path patch_path = mount->host_path;
-    patch_path += "-UPDATE";
-    if (!std::filesystem::exists(patch_path)) {
+    // Update folder: prefer explicit GGPS4_PATCH_DIR env override, then -UPDATE / -patch
+    std::filesystem::path patch_path;
+    if (const char* env_patch = std::getenv("GGPS4_PATCH_DIR");
+        env_patch != nullptr && env_patch[0] != '\0' && std::filesystem::exists(env_patch)) {
+        patch_path = env_patch;
+        static bool ggps4_patch_logged = false;
+        if (!ggps4_patch_logged) {
+            ggps4_patch_logged = true;
+            std::fprintf(stderr, "[shadPS4-Patch] Mounted custom patch dir: %s\n", env_patch);
+            std::fflush(stderr);
+        }
+    } else {
         patch_path = mount->host_path;
-        patch_path += "-patch";
+        patch_path += "-UPDATE";
+        if (!std::filesystem::exists(patch_path)) {
+            patch_path = mount->host_path;
+            patch_path += "-patch";
+        }
     }
 
     // Mods folder can only be at mount + "-mods"
