@@ -44,6 +44,7 @@ fun GameSettingsOverlay(
     var cfg by remember(titleId) { mutableStateOf(GameConfigManager.loadConfig(context, titleId)) }
     var activeSection by remember { mutableIntStateOf(0) } // 0=Runtime, 1=Drivers, 2=CPU, 3=Display, 4=Patches
     var runtimeFilter by remember { mutableStateOf("All") }
+    var vortekVramMb by remember { mutableIntStateOf(RuntimeEngine.getVortekMemoryMb(context)) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     var driverMode by remember { mutableStateOf(RuntimeEngine.getDriverMode(context)) }
@@ -223,6 +224,89 @@ fun GameSettingsOverlay(
                 ) {
                     when (activeSection) {
                         0 -> {
+                            // Manual VRAM / Device Memory Card
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GsCard)
+                                    .border(1.dp, GsGoldDim, RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Manual VRAM / Device Memory", color = GsText, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("Default 6144 MB (6 GB) • Adjust manually if game hits OOM", color = GsMuted, fontSize = 11.sp)
+                                    }
+                                    Text("${vortekVramMb} MB", color = GsGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(2048, 4096, 6144, 8192, 10240, 12288).forEach { mb ->
+                                        val sel = vortekVramMb == mb
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (sel) GsGold.copy(alpha = 0.35f) else Color(0xFF2B2016))
+                                                .border(1.dp, if (sel) GsGold else Color(0xFF453626), RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    vortekVramMb = mb
+                                                    RuntimeEngine.setVortekMemoryMb(context, mb)
+                                                    statusBanner = "VRAM limit set to $mb MB (${mb / 1024} GB)"
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("${mb / 1024} GB", color = if (sel) GsGold else GsText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF2B2016))
+                                            .border(1.dp, GsGoldDim, RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val next = (vortekVramMb - 512).coerceAtLeast(1024)
+                                                vortekVramMb = next
+                                                RuntimeEngine.setVortekMemoryMb(context, next)
+                                                statusBanner = "VRAM limit set to $next MB"
+                                            }
+                                            .padding(vertical = 6.dp)
+                                    ) {
+                                        Text("− 512 MB", color = GsText, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF2B2016))
+                                            .border(1.dp, GsGoldDim, RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val next = (vortekVramMb + 512).coerceAtMost(16384)
+                                                vortekVramMb = next
+                                                RuntimeEngine.setVortekMemoryMb(context, next)
+                                                statusBanner = "VRAM limit set to $next MB"
+                                            }
+                                            .padding(vertical = 6.dp)
+                                    ) {
+                                        Text("+ 512 MB", color = GsGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
                             // Runtime Filter Pills
                             val filters = listOf("All", "Audio", "Debug", "GPU", "General")
                             Row(

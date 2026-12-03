@@ -1,14 +1,19 @@
 package com.ggtech.ggps4
 
+import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,13 +24,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.bachatas4.xserver.xserver.XKeycode
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 data class ControllerConfig(
     val enabled: Boolean = true,
@@ -35,261 +47,561 @@ data class ControllerConfig(
     val hapticsEnabled: Boolean = true
 )
 
+data class ButtonTransform(
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val scale: Float = 1.0f
+)
+
+data class ComboButtonSpec(
+    val id: String,
+    val label: String,
+    val keys: List<String>,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val scale: Float = 1.0f
+)
+
 private val PadSurface = Color(0xCC1B0A0D)
 private val PadPressed = Color(0xE6D92332)
 private val PadBorder = Color(0xB8E6B87D)
+private val PadSelectedBorder = Color(0xFF4ADE80)
 private val PadText = Color(0xFFF8FAFC)
 private val PsTriangleColor = Color(0xFF4ADE80)
 private val PsCircleColor = Color(0xFFF87171)
 private val PsCrossColor = Color(0xFF60A5FA)
 private val PsSquareColor = Color(0xFFF472B6)
 
+private val ComboKeyCatalog: List<Pair<String, XKeycode>> = listOf(
+    "L1" to XKeycode.KEY_Q,
+    "L2" to XKeycode.KEY_E,
+    "L3" to XKeycode.KEY_X,
+    "R1" to XKeycode.KEY_U,
+    "R2" to XKeycode.KEY_O,
+    "R3" to XKeycode.KEY_M,
+    "△" to XKeycode.KEY_C,
+    "○" to XKeycode.KEY_B,
+    "✕" to XKeycode.KEY_N,
+    "□" to XKeycode.KEY_V,
+    "▲" to XKeycode.KEY_UP,
+    "▼" to XKeycode.KEY_DOWN,
+    "◀" to XKeycode.KEY_LEFT,
+    "▶" to XKeycode.KEY_RIGHT,
+    "OPTIONS" to XKeycode.KEY_ENTER,
+    "TOUCHPAD" to XKeycode.KEY_SPACE,
+    "SHARE" to XKeycode.KEY_F12
+)
+
+private val ComboKeyMap: Map<String, XKeycode> = ComboKeyCatalog.toMap()
+
+object ControllerLayoutStore {
+    private const val PREF_NAME = "ggps4_ctrl_layout"
+    private const val KEY_TRANSFORMS = "transforms_json"
+    private const val KEY_COMBOS = "combos_json"
+
+    fun loadTransforms(context: Context): Map<String, ButtonTransform> {
+        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TRANSFORMS, null) ?: return emptyMap()
+        val out = mutableMapOf<String, ButtonTransform>()
+        try {
+            val obj = JSONObject(raw)
+            val it = obj.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                val v = obj.optJSONObject(k) ?: continue
+                out[k] = ButtonTransform(
+                    offsetX = v.optDouble("x", 0.0).toFloat(),
+                    offsetY = v.optDouble("y", 0.0).toFloat(),
+                    scale = v.optDouble("s", 1.0).toFloat().coerceIn(0.6f, 1.8f)
+                )
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    fun saveTransforms(context: Context, map: Map<String, ButtonTransform>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) ->
+            val item = JSONObject()
+            item.put("x", v.offsetX.toDouble())
+            item.put("y", v.offsetY.toDouble())
+            item.put("s", v.scale.toDouble())
+            obj.put(k, item)
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_TRANSFORMS, obj.toString()).apply()
+    }
+
+    fun loadCombos(context: Context): List<ComboButtonSpec> {
+        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_COMBOS, null) ?: return emptyList()
+        val out = mutableListOf<ComboButtonSpec>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val keysArr = o.optJSONArray("keys") ?: continue
+                val keys = mutableListOf<String>()
+                for (j in 0 until keysArr.length()) {
+                    val kn = keysArr.optString(j)
+                    if (kn.isNotBlank()) keys.add(kn)
+                }
+                if (keys.isEmpty()) continue
+                out.add(
+                    ComboButtonSpec(
+                        id = o.optString("id", "combo_$i"),
+                        label = o.optString("label", keys.joinToString("+")),
+                        keys = keys,
+                        offsetX = o.optDouble("x", 0.0).toFloat(),
+                        offsetY = o.optDouble("y", 0.0).toFloat(),
+                        scale = o.optDouble("s", 1.0).toFloat().coerceIn(0.6f, 1.8f)
+                    )
+                )
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    fun saveCombos(context: Context, list: List<ComboButtonSpec>) {
+        val arr = JSONArray()
+        list.forEach { c ->
+            val o = JSONObject()
+            o.put("id", c.id)
+            o.put("label", c.label)
+            val ka = JSONArray()
+            c.keys.forEach { ka.put(it) }
+            o.put("keys", ka)
+            o.put("x", c.offsetX.toDouble())
+            o.put("y", c.offsetY.toDouble())
+            o.put("s", c.scale.toDouble())
+            arr.put(o)
+        }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_COMBOS, arr.toString()).apply()
+    }
+
+    fun resetAll(context: Context) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+}
+
 @Composable
 fun BachataOnScreenController(
     config: ControllerConfig,
+    isEditMode: Boolean = false,
+    onExitEditMode: () -> Unit = {},
     onKeyChange: (XKeycode, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeKeys = remember { mutableSetOf<XKeycode>() }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val activeKeyRefs = remember { mutableMapOf<XKeycode, Int>() }
+
+    var transforms by remember { mutableStateOf(ControllerLayoutStore.loadTransforms(context)) }
+    var combos by remember { mutableStateOf(ControllerLayoutStore.loadCombos(context)) }
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    var showAddComboDialog by remember { mutableStateOf(false) }
 
     fun dispatchKey(key: XKeycode, pressed: Boolean) {
+        if (isEditMode) return
+        val cur = activeKeyRefs[key] ?: 0
         if (pressed) {
-            if (activeKeys.add(key)) onKeyChange(key, true)
+            activeKeyRefs[key] = cur + 1
+            if (cur == 0) onKeyChange(key, true)
         } else {
-            if (activeKeys.remove(key)) onKeyChange(key, false)
+            val next = (cur - 1).coerceAtLeast(0)
+            if (next == 0) {
+                activeKeyRefs.remove(key)
+                if (cur > 0) onKeyChange(key, false)
+            } else {
+                activeKeyRefs[key] = next
+            }
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(isEditMode) {
+        if (isEditMode) {
+            activeKeyRefs.keys.toList().forEach { onKeyChange(it, false) }
+            activeKeyRefs.clear()
+        }
         onDispose {
-            activeKeys.toList().forEach { onKeyChange(it, false) }
-            activeKeys.clear()
+            activeKeyRefs.keys.toList().forEach { onKeyChange(it, false) }
+            activeKeyRefs.clear()
         }
     }
 
-    val s = config.scale.coerceIn(0.75f, 1.3f)
-    val shoulderW = (66f * s).dp
-    val shoulderH = (32f * s).dp
-    val dpadSize = (124f * s).dp
-    val faceBtnSize = (46f * s).dp
-    val faceClusterSize = (138f * s).dp
-    val stickSize = (102f * s).dp
-    val l3r3Size = (34f * s).dp
+    fun getTransform(id: String): ButtonTransform = transforms[id] ?: ButtonTransform()
+
+    fun moveButton(id: String, dxPx: Float, dyPx: Float) {
+        val dxDp = with(density) { dxPx.toDp().value }
+        val dyDp = with(density) { dyPx.toDp().value }
+        val comboIdx = combos.indexOfFirst { it.id == id }
+        if (comboIdx >= 0) {
+            val old = combos[comboIdx]
+            val updated = combos.toMutableList()
+            updated[comboIdx] = old.copy(offsetX = old.offsetX + dxDp, offsetY = old.offsetY + dyDp)
+            combos = updated
+            ControllerLayoutStore.saveCombos(context, updated)
+        } else {
+            val old = getTransform(id)
+            val updated = transforms.toMutableMap()
+            updated[id] = old.copy(offsetX = old.offsetX + dxDp, offsetY = old.offsetY + dyDp)
+            transforms = updated
+            ControllerLayoutStore.saveTransforms(context, updated)
+        }
+    }
+
+    fun getSelectedScale(id: String): Float {
+        val c = combos.firstOrNull { it.id == id }
+        return c?.scale ?: getTransform(id).scale
+    }
+
+    fun setSelectedScale(id: String, newScale: Float) {
+        val clamped = newScale.coerceIn(0.6f, 1.8f)
+        val comboIdx = combos.indexOfFirst { it.id == id }
+        if (comboIdx >= 0) {
+            val updated = combos.toMutableList()
+            updated[comboIdx] = updated[comboIdx].copy(scale = clamped)
+            combos = updated
+            ControllerLayoutStore.saveCombos(context, updated)
+        } else {
+            val old = getTransform(id)
+            val updated = transforms.toMutableMap()
+            updated[id] = old.copy(scale = clamped)
+            transforms = updated
+            ControllerLayoutStore.saveTransforms(context, updated)
+        }
+    }
+
+    val globalScale = config.scale.coerceIn(0.75f, 1.3f)
+
+    @Composable
+    fun EditableSlot(
+        id: String,
+        alignment: Alignment,
+        basePadding: PaddingValues = PaddingValues(0.dp),
+        content: @Composable (itemScale: Float, isSelected: Boolean) -> Unit
+    ) {
+        val comboSpec = combos.firstOrNull { it.id == id }
+        val tr = if (comboSpec != null) {
+            ButtonTransform(comboSpec.offsetX, comboSpec.offsetY, comboSpec.scale)
+        } else {
+            getTransform(id)
+        }
+        val isSel = isEditMode && selectedId == id
+        val oxPx = with(density) { tr.offsetX.dp.roundToPx() }
+        val oyPx = with(density) { tr.offsetY.dp.roundToPx() }
+
+        Box(
+            modifier = Modifier
+                .align(alignment)
+                .padding(basePadding)
+                .offset { IntOffset(oxPx, oyPx) }
+                .then(
+                    if (isEditMode) {
+                        Modifier
+                            .pointerInput(id) {
+                                detectDragGestures(
+                                    onDragStart = { selectedId = id },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        moveButton(id, dragAmount.x, dragAmount.y)
+                                    }
+                                )
+                            }
+                            .clickable { selectedId = id }
+                    } else Modifier
+                )
+        ) {
+            content(globalScale * tr.scale, isSel)
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .alpha(config.opacity.coerceIn(0.2f, 1.0f))
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .displayCutoutPadding()
+            .alpha(if (isEditMode) 0.96f else config.opacity.coerceIn(0.2f, 1.0f))
+            .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
-        // TOP-LEFT: L2 + L1
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Ds4PillButton(
-                label = "L2",
-                width = shoulderW,
-                height = shoulderH,
-                keycode = XKeycode.KEY_E,
-                hapticsEnabled = config.hapticsEnabled,
-                onKeyChange = ::dispatchKey
-            )
-            Ds4PillButton(
-                label = "L1",
-                width = shoulderW,
-                height = shoulderH,
-                keycode = XKeycode.KEY_Q,
-                hapticsEnabled = config.hapticsEnabled,
-                onKeyChange = ::dispatchKey
-            )
+        // TOP-LEFT: L2, L1
+        EditableSlot("L2", Alignment.TopStart, PaddingValues(top = 6.dp)) { s, sel ->
+            Ds4PillButton("L2", (66f * s).dp, (32f * s).dp, listOf(XKeycode.KEY_E), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+        }
+        EditableSlot("L1", Alignment.TopStart, PaddingValues(top = 46.dp)) { s, sel ->
+            Ds4PillButton("L1", (66f * s).dp, (32f * s).dp, listOf(XKeycode.KEY_Q), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
         }
 
-        // TOP-RIGHT: R2 + R1
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.End
-        ) {
-            Ds4PillButton(
-                label = "R2",
-                width = shoulderW,
-                height = shoulderH,
-                keycode = XKeycode.KEY_O,
-                hapticsEnabled = config.hapticsEnabled,
-                onKeyChange = ::dispatchKey
-            )
-            Ds4PillButton(
-                label = "R1",
-                width = shoulderW,
-                height = shoulderH,
-                keycode = XKeycode.KEY_U,
-                hapticsEnabled = config.hapticsEnabled,
-                onKeyChange = ::dispatchKey
-            )
+        // TOP-RIGHT: R2, R1
+        EditableSlot("R2", Alignment.TopEnd, PaddingValues(top = 6.dp)) { s, sel ->
+            Ds4PillButton("R2", (66f * s).dp, (32f * s).dp, listOf(XKeycode.KEY_O), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+        }
+        EditableSlot("R1", Alignment.TopEnd, PaddingValues(top = 46.dp)) { s, sel ->
+            Ds4PillButton("R1", (66f * s).dp, (32f * s).dp, listOf(XKeycode.KEY_U), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
         }
 
         // TOP-CENTER: SHARE | TOUCHPAD | OPTIONS
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Ds4PillButton(
-                label = "SHARE",
-                width = (56f * s).dp,
-                height = (26f * s).dp,
-                keycode = XKeycode.KEY_F12,
-                fontSizeSp = 9.5f,
-                hapticsEnabled = config.hapticsEnabled,
-                onKeyChange = ::dispatchKey
-            )
-            Ds4PillButton(
-                label = "TOUCHPAD",
-                width = (108f * s).dp,
-                height = (30f * s).dp,
-                keycode = XKeycode.KEY_SPACE,
-                fontSizeSp = 10f,
-                hapticsEnabled = config.hapticsEnabled,
-                onKeyChange = ::dispatchKey
-            )
-            Ds4PillButton(
-                label = "OPTIONS",
-                width = (62f * s).dp,
-                height = (26f * s).dp,
-                keycode = XKeycode.KEY_ENTER,
-                fontSizeSp = 9.5f,
-                hapticsEnabled = config.hapticsEnabled,
-                onKeyChange = ::dispatchKey
-            )
+        EditableSlot("SHARE", Alignment.TopCenter, PaddingValues(top = 4.dp, end = 178.dp)) { s, sel ->
+            Ds4PillButton("SHARE", (56f * s).dp, (26f * s).dp, listOf(XKeycode.KEY_F12), config.hapticsEnabled, isEditMode, sel, ::dispatchKey, 9.5f)
+        }
+        EditableSlot("TOUCHPAD", Alignment.TopCenter, PaddingValues(top = 4.dp)) { s, sel ->
+            Ds4PillButton("TOUCHPAD", (108f * s).dp, (30f * s).dp, listOf(XKeycode.KEY_SPACE), config.hapticsEnabled, isEditMode, sel, ::dispatchKey, 10f)
+        }
+        EditableSlot("OPTIONS", Alignment.TopCenter, PaddingValues(top = 4.dp, start = 184.dp)) { s, sel ->
+            Ds4PillButton("OPTIONS", (62f * s).dp, (26f * s).dp, listOf(XKeycode.KEY_ENTER), config.hapticsEnabled, isEditMode, sel, ::dispatchKey, 9.5f)
         }
 
-        // BOTTOM-LEFT: D-PAD + LEFT ANALOG + L3
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(bottom = 6.dp, start = 4.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy((12f * s).dp)
-        ) {
-            DualShockDPad(
-                size = dpadSize,
-                hapticsEnabled = config.hapticsEnabled,
-                onKeyChange = ::dispatchKey
-            )
-            if (config.showAnalogSticks) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+        // BOTTOM-LEFT: D-PAD + L3 + LEFT ANALOG
+        EditableSlot("DPAD", Alignment.BottomStart, PaddingValues(bottom = 6.dp, start = 4.dp)) { s, sel ->
+            DualShockDPad((124f * s).dp, config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+        }
+        if (config.showAnalogSticks) {
+            EditableSlot("L3", Alignment.BottomStart, PaddingValues(bottom = 114.dp, start = 172.dp)) { s, sel ->
+                Ds4CircleButton("L3", (34f * s).dp, Color(0xFFE6B87D), 11f, listOf(XKeycode.KEY_X), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+            }
+            EditableSlot("L_STICK", Alignment.BottomStart, PaddingValues(bottom = 6.dp, start = 140.dp)) { s, sel ->
+                VirtualAnalogStick("L", (102f * s).dp, XKeycode.KEY_W, XKeycode.KEY_S, XKeycode.KEY_A, XKeycode.KEY_D, config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+            }
+        }
+
+        // BOTTOM-RIGHT: RIGHT ANALOG + R3 + INDIVIDUAL FACE BUTTONS
+        if (config.showAnalogSticks) {
+            EditableSlot("R3", Alignment.BottomEnd, PaddingValues(bottom = 114.dp, end = 184.dp)) { s, sel ->
+                Ds4CircleButton("R3", (34f * s).dp, Color(0xFFE6B87D), 11f, listOf(XKeycode.KEY_M), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+            }
+            EditableSlot("R_STICK", Alignment.BottomEnd, PaddingValues(bottom = 6.dp, end = 152.dp)) { s, sel ->
+                VirtualAnalogStick("R", (102f * s).dp, XKeycode.KEY_I, XKeycode.KEY_K, XKeycode.KEY_J, XKeycode.KEY_L, config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+            }
+        }
+
+        EditableSlot("TRIANGLE", Alignment.BottomEnd, PaddingValues(bottom = 98.dp, end = 50.dp)) { s, sel ->
+            Ds4CircleButton("△", (46f * s).dp, PsTriangleColor, 19f, listOf(XKeycode.KEY_C), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+        }
+        EditableSlot("SQUARE", Alignment.BottomEnd, PaddingValues(bottom = 52.dp, end = 96.dp)) { s, sel ->
+            Ds4CircleButton("□", (46f * s).dp, PsSquareColor, 18f, listOf(XKeycode.KEY_V), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+        }
+        EditableSlot("CIRCLE", Alignment.BottomEnd, PaddingValues(bottom = 52.dp, end = 4.dp)) { s, sel ->
+            Ds4CircleButton("○", (46f * s).dp, PsCircleColor, 19f, listOf(XKeycode.KEY_B), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+        }
+        EditableSlot("CROSS", Alignment.BottomEnd, PaddingValues(bottom = 6.dp, end = 50.dp)) { s, sel ->
+            Ds4CircleButton("✕", (46f * s).dp, PsCrossColor, 18f, listOf(XKeycode.KEY_N), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+        }
+
+        // EXTRA USER-CREATED MULTI-KEY COMBO BUTTONS
+        combos.forEach { combo ->
+            val mappedKeys = combo.keys.mapNotNull { ComboKeyMap[it] }
+            EditableSlot(combo.id, Alignment.Center) { s, sel ->
+                Ds4PillButton(
+                    label = combo.label,
+                    width = (78f * s).dp,
+                    height = (38f * s).dp,
+                    keycodes = mappedKeys,
+                    hapticsEnabled = config.hapticsEnabled,
+                    isEditMode = isEditMode,
+                    isSelected = sel,
+                    onKeyChange = ::dispatchKey,
+                    fontSizeSp = 10.5f,
+                    isComboStyle = true
+                )
+            }
+        }
+
+        // ==================== FLOATING LAYOUT EDITOR TOOLBAR ====================
+        if (isEditMode) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .widthIn(max = 360.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xEE18080B))
+                    .border(1.5.dp, Color(0xFFE6B87D), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Ds4CircleButton(
-                        label = "L3",
-                        size = l3r3Size,
-                        accentColor = Color(0xFFE6B87D),
-                        fontSizeSp = 11f,
-                        keycode = XKeycode.KEY_X,
-                        hapticsEnabled = config.hapticsEnabled,
-                        onKeyChange = ::dispatchKey
+                    Text(
+                        text = if (selectedId != null) "Selected: $selectedId" else "Drag any button • Tap to resize",
+                        color = Color(0xFFE6B87D),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    VirtualAnalogStick(
-                        label = "L",
-                        size = stickSize,
-                        upKey = XKeycode.KEY_W,
-                        downKey = XKeycode.KEY_S,
-                        leftKey = XKeycode.KEY_A,
-                        rightKey = XKeycode.KEY_D,
-                        hapticsEnabled = config.hapticsEnabled,
-                        onKeyChange = ::dispatchKey
+                    Text(
+                        text = "✓ Done",
+                        color = Color(0xFF4ADE80),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x334ADE80))
+                            .clickable {
+                                selectedId = null
+                                onExitEditMode()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
+                }
+
+                if (selectedId != null) {
+                    val curScale = getSelectedScale(selectedId!!)
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("Size", color = PadText, fontSize = 11.sp)
+                        Slider(
+                            value = curScale,
+                            onValueChange = { setSelectedScale(selectedId!!, it) },
+                            valueRange = 0.6f..1.8f,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            colors = SliderDefaults.colors(thumbColor = Color(0xFFE6B87D), activeTrackColor = Color(0xFFD92332))
+                        )
+                        Text("${(curScale * 100).roundToInt()}%", color = Color(0xFFE6B87D), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFD92332))
+                            .clickable { showAddComboDialog = true }
+                            .padding(vertical = 7.dp)
+                    ) {
+                        Text("+ Add Combo", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    if (selectedId != null && combos.any { it.id == selectedId }) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF45161B))
+                                .border(1.dp, Color(0xFFF87171), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val updated = combos.filterNot { it.id == selectedId }
+                                    combos = updated
+                                    ControllerLayoutStore.saveCombos(context, updated)
+                                    selectedId = null
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text("Delete", color = Color(0xFFF87171), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF2B1115))
+                            .border(1.dp, PadBorder, RoundedCornerShape(8.dp))
+                            .clickable {
+                                ControllerLayoutStore.resetAll(context)
+                                transforms = emptyMap()
+                                combos = emptyList()
+                                selectedId = null
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text("Reset", color = PadText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
+    }
 
-        // BOTTOM-RIGHT: RIGHT ANALOG + R3 + FACE BUTTONS
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = 6.dp, end = 4.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy((12f * s).dp)
-        ) {
-            if (config.showAnalogSticks) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+    // ==================== ADD MULTI-KEY COMBO BUTTON DIALOG ====================
+    if (showAddComboDialog) {
+        var comboLabel by remember { mutableStateOf("") }
+        val pickedKeys = remember { mutableStateListOf<String>() }
+
+        AlertDialog(
+            onDismissRequest = { showAddComboDialog = false },
+            containerColor = Color(0xFF1E0B0E),
+            title = { Text("Add Extra Multi-Key Button", color = Color(0xFFE6B87D), fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Tap 2 to 5 buttons below to bind them into a single combo button:",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 11.5.sp
+                    )
+                    OutlinedTextField(
+                        value = comboLabel,
+                        onValueChange = { comboLabel = it },
+                        singleLine = true,
+                        label = { Text("Button Name (optional, e.g. RAGE)", color = Color(0xFF94A3B8)) }
+                    )
+                    Text(
+                        text = if (pickedKeys.isEmpty()) "Selected: None" else "Selected (${pickedKeys.size}/5): ${pickedKeys.joinToString(" + ")}",
+                        color = Color(0xFF4ADE80),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ComboKeyCatalog.chunked(5).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowItems.forEach { (name, _) ->
+                                    val active = pickedKeys.contains(name)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (active) Color(0xFFD92332) else Color(0xFF2B1115))
+                                            .border(1.dp, if (active) Color.White else PadBorder, RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                if (active) pickedKeys.remove(name)
+                                                else if (pickedKeys.size < 5) pickedKeys.add(name)
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pickedKeys.isNotEmpty(),
+                    onClick = {
+                        val finalLabel = comboLabel.trim().ifBlank { pickedKeys.joinToString("+") }
+                        val newCombo = ComboButtonSpec(
+                            id = "COMBO_${System.currentTimeMillis() % 100000}",
+                            label = finalLabel,
+                            keys = pickedKeys.toList(),
+                            offsetX = 0f,
+                            offsetY = -48f,
+                            scale = 1.0f
+                        )
+                        val updated = combos + newCombo
+                        combos = updated
+                        ControllerLayoutStore.saveCombos(context, updated)
+                        selectedId = newCombo.id
+                        showAddComboDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD92332))
                 ) {
-                    Ds4CircleButton(
-                        label = "R3",
-                        size = l3r3Size,
-                        accentColor = Color(0xFFE6B87D),
-                        fontSizeSp = 11f,
-                        keycode = XKeycode.KEY_M,
-                        hapticsEnabled = config.hapticsEnabled,
-                        onKeyChange = ::dispatchKey
-                    )
-                    VirtualAnalogStick(
-                        label = "R",
-                        size = stickSize,
-                        upKey = XKeycode.KEY_I,
-                        downKey = XKeycode.KEY_K,
-                        leftKey = XKeycode.KEY_J,
-                        rightKey = XKeycode.KEY_L,
-                        hapticsEnabled = config.hapticsEnabled,
-                        onKeyChange = ::dispatchKey
-                    )
+                    Text("Add Button", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddComboDialog = false }) {
+                    Text("Cancel", color = Color(0xFFCBD5E1))
                 }
             }
-
-            // PS4 Diamond Face Cluster
-            Box(modifier = Modifier.size(faceClusterSize)) {
-                Ds4CircleButton(
-                    label = "△",
-                    size = faceBtnSize,
-                    accentColor = PsTriangleColor,
-                    fontSizeSp = 19f,
-                    keycode = XKeycode.KEY_C,
-                    hapticsEnabled = config.hapticsEnabled,
-                    onKeyChange = ::dispatchKey,
-                    modifier = Modifier.align(Alignment.TopCenter)
-                )
-                Ds4CircleButton(
-                    label = "□",
-                    size = faceBtnSize,
-                    accentColor = PsSquareColor,
-                    fontSizeSp = 18f,
-                    keycode = XKeycode.KEY_V,
-                    hapticsEnabled = config.hapticsEnabled,
-                    onKeyChange = ::dispatchKey,
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
-                Ds4CircleButton(
-                    label = "○",
-                    size = faceBtnSize,
-                    accentColor = PsCircleColor,
-                    fontSizeSp = 19f,
-                    keycode = XKeycode.KEY_B,
-                    hapticsEnabled = config.hapticsEnabled,
-                    onKeyChange = ::dispatchKey,
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                )
-                Ds4CircleButton(
-                    label = "✕",
-                    size = faceBtnSize,
-                    accentColor = PsCrossColor,
-                    fontSizeSp = 18f,
-                    keycode = XKeycode.KEY_N,
-                    hapticsEnabled = config.hapticsEnabled,
-                    onKeyChange = ::dispatchKey,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
-            }
-        }
+        )
     }
 }
 
@@ -298,48 +610,62 @@ private fun Ds4PillButton(
     label: String,
     width: Dp,
     height: Dp,
-    keycode: XKeycode,
+    keycodes: List<XKeycode>,
     hapticsEnabled: Boolean,
+    isEditMode: Boolean,
+    isSelected: Boolean,
     onKeyChange: (XKeycode, Boolean) -> Unit,
     fontSizeSp: Float = 12f,
-    modifier: Modifier = Modifier
+    isComboStyle: Boolean = false
 ) {
     var pressed by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
+    val baseBg = if (isComboStyle) Color(0xCC2C1322) else PadSurface
+    val borderColor = when {
+        isSelected -> PadSelectedBorder
+        pressed -> Color.White
+        isComboStyle -> Color(0xFFE6B87D)
+        else -> PadBorder
+    }
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier
+        modifier = Modifier
             .size(width = width, height = height)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (pressed) PadPressed else PadSurface)
-            .border(1.2.dp, if (pressed) Color.White else PadBorder, RoundedCornerShape(10.dp))
-            .pointerInput(keycode, hapticsEnabled) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    pressed = true
-                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onKeyChange(keycode, true)
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val stillDown = event.changes.any { it.id == down.id && it.pressed }
-                            event.changes.filter { it.id == down.id }.forEach { it.consume() }
-                            if (!stillDown) break
+            .background(if (pressed) PadPressed else baseBg)
+            .border(if (isSelected) 2.2.dp else 1.2.dp, borderColor, RoundedCornerShape(10.dp))
+            .then(
+                if (isEditMode) Modifier else Modifier.pointerInput(keycodes, hapticsEnabled) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        pressed = true
+                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        keycodes.forEach { onKeyChange(it, true) }
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val stillDown = event.changes.any { it.id == down.id && it.pressed }
+                                event.changes.filter { it.id == down.id }.forEach { it.consume() }
+                                if (!stillDown) break
+                            }
+                        } finally {
+                            pressed = false
+                            keycodes.forEach { onKeyChange(it, false) }
                         }
-                    } finally {
-                        pressed = false
-                        onKeyChange(keycode, false)
                     }
                 }
-            }
+            )
+            .padding(horizontal = 4.dp)
     ) {
         Text(
             text = label,
             color = if (pressed) Color.White else PadText,
             fontSize = fontSizeSp.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -350,41 +676,48 @@ private fun Ds4CircleButton(
     size: Dp,
     accentColor: Color,
     fontSizeSp: Float,
-    keycode: XKeycode,
+    keycodes: List<XKeycode>,
     hapticsEnabled: Boolean,
-    onKeyChange: (XKeycode, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    isEditMode: Boolean,
+    isSelected: Boolean,
+    onKeyChange: (XKeycode, Boolean) -> Unit
 ) {
     var pressed by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier
+        modifier = Modifier
             .size(size)
             .clip(CircleShape)
             .background(if (pressed) accentColor.copy(alpha = 0.88f) else PadSurface)
-            .border(1.5.dp, if (pressed) Color.White else accentColor.copy(alpha = 0.85f), CircleShape)
-            .pointerInput(keycode, hapticsEnabled) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    pressed = true
-                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onKeyChange(keycode, true)
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val stillDown = event.changes.any { it.id == down.id && it.pressed }
-                            event.changes.filter { it.id == down.id }.forEach { it.consume() }
-                            if (!stillDown) break
+            .border(
+                if (isSelected) 2.4.dp else 1.5.dp,
+                if (isSelected) PadSelectedBorder else if (pressed) Color.White else accentColor.copy(alpha = 0.85f),
+                CircleShape
+            )
+            .then(
+                if (isEditMode) Modifier else Modifier.pointerInput(keycodes, hapticsEnabled) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        pressed = true
+                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        keycodes.forEach { onKeyChange(it, true) }
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val stillDown = event.changes.any { it.id == down.id && it.pressed }
+                                event.changes.filter { it.id == down.id }.forEach { it.consume() }
+                                if (!stillDown) break
+                            }
+                        } finally {
+                            pressed = false
+                            keycodes.forEach { onKeyChange(it, false) }
                         }
-                    } finally {
-                        pressed = false
-                        onKeyChange(keycode, false)
                     }
                 }
-            }
+            )
     ) {
         Text(
             text = label,
@@ -399,6 +732,8 @@ private fun Ds4CircleButton(
 private fun DualShockDPad(
     size: Dp,
     hapticsEnabled: Boolean,
+    isEditMode: Boolean,
+    isSelected: Boolean,
     onKeyChange: (XKeycode, Boolean) -> Unit
 ) {
     var upPressed by remember { mutableStateOf(false) }
@@ -416,54 +751,47 @@ private fun DualShockDPad(
 
     val armThick = size * 0.34f
     val armLen = size * 0.36f
+    val bColor = if (isSelected) PadSelectedBorder else PadBorder
 
     Box(
         modifier = Modifier
             .size(size)
-            .pointerInput(hapticsEnabled) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            .then(
+                if (isEditMode) Modifier else Modifier.pointerInput(hapticsEnabled) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
 
-                    fun updateFromPos(pos: Offset) {
-                        val cx = this@awaitEachGesture.size.width / 2f
-                        val cy = this@awaitEachGesture.size.height / 2f
-                        val dx = (pos.x - cx) / (cx.coerceAtLeast(1f))
-                        val dy = (pos.y - cy) / (cy.coerceAtLeast(1f))
-                        val dead = 0.22f
-                        applyDirs(
-                            u = dy < -dead,
-                            d = dy > dead,
-                            l = dx < -dead,
-                            r = dx > dead
-                        )
-                    }
-
-                    updateFromPos(down.position)
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || !change.pressed) {
-                                change?.consume()
-                                break
-                            }
-                            change.consume()
-                            updateFromPos(change.position)
+                        fun updateFromPos(pos: Offset) {
+                            val cx = this@awaitEachGesture.size.width / 2f
+                            val cy = this@awaitEachGesture.size.height / 2f
+                            val dx = (pos.x - cx) / (cx.coerceAtLeast(1f))
+                            val dy = (pos.y - cy) / (cy.coerceAtLeast(1f))
+                            val dead = 0.22f
+                            applyDirs(u = dy < -dead, d = dy > dead, l = dx < -dead, r = dx > dead)
                         }
-                    } finally {
-                        applyDirs(false, false, false, false)
+
+                        updateFromPos(down.position)
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) {
+                                    change?.consume()
+                                    break
+                                }
+                                change.consume()
+                                updateFromPos(change.position)
+                            }
+                        } finally {
+                            applyDirs(false, false, false, false)
+                        }
                     }
                 }
-            }
+            )
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(armThick)
-                .background(PadSurface)
-        )
+        Box(modifier = Modifier.align(Alignment.Center).size(armThick).background(PadSurface))
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -471,7 +799,7 @@ private fun DualShockDPad(
                 .size(width = armThick, height = armLen)
                 .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
                 .background(if (upPressed) PadPressed else PadSurface)
-                .border(1.2.dp, if (upPressed) Color.White else PadBorder, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                .border(1.2.dp, if (upPressed) Color.White else bColor, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
         ) { Text("▲", color = PadText, fontSize = 13.sp) }
         Box(
             contentAlignment = Alignment.Center,
@@ -480,7 +808,7 @@ private fun DualShockDPad(
                 .size(width = armThick, height = armLen)
                 .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
                 .background(if (downPressed) PadPressed else PadSurface)
-                .border(1.2.dp, if (downPressed) Color.White else PadBorder, RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                .border(1.2.dp, if (downPressed) Color.White else bColor, RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
         ) { Text("▼", color = PadText, fontSize = 13.sp) }
         Box(
             contentAlignment = Alignment.Center,
@@ -489,7 +817,7 @@ private fun DualShockDPad(
                 .size(width = armLen, height = armThick)
                 .clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
                 .background(if (leftPressed) PadPressed else PadSurface)
-                .border(1.2.dp, if (leftPressed) Color.White else PadBorder, RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
+                .border(1.2.dp, if (leftPressed) Color.White else bColor, RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
         ) { Text("◀", color = PadText, fontSize = 13.sp) }
         Box(
             contentAlignment = Alignment.Center,
@@ -498,7 +826,7 @@ private fun DualShockDPad(
                 .size(width = armLen, height = armThick)
                 .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
                 .background(if (rightPressed) PadPressed else PadSurface)
-                .border(1.2.dp, if (rightPressed) Color.White else PadBorder, RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
+                .border(1.2.dp, if (rightPressed) Color.White else bColor, RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
         ) { Text("▶", color = PadText, fontSize = 13.sp) }
     }
 }
@@ -512,6 +840,8 @@ private fun VirtualAnalogStick(
     leftKey: XKeycode,
     rightKey: XKeycode,
     hapticsEnabled: Boolean,
+    isEditMode: Boolean,
+    isSelected: Boolean,
     onKeyChange: (XKeycode, Boolean) -> Unit
 ) {
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
@@ -534,82 +864,67 @@ private fun VirtualAnalogStick(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
-            .pointerInput(upKey, downKey, leftKey, rightKey, hapticsEnabled) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    isActive = true
-                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            .then(
+                if (isEditMode) Modifier else Modifier.pointerInput(upKey, downKey, leftKey, rightKey, hapticsEnabled) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        isActive = true
+                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
 
-                    val cx = this@awaitEachGesture.size.width / 2f
-                    val cy = this@awaitEachGesture.size.height / 2f
-                    val maxRadius = (this@awaitEachGesture.size.width * 0.34f).coerceAtLeast(1f)
+                        val cx = this@awaitEachGesture.size.width / 2f
+                        val cy = this@awaitEachGesture.size.height / 2f
+                        val maxRadius = (this@awaitEachGesture.size.width * 0.34f).coerceAtLeast(1f)
 
-                    fun updateStick(pos: Offset) {
-                        var dx = pos.x - cx
-                        var dy = pos.y - cy
-                        val dist = hypot(dx, dy)
-                        if (dist > maxRadius) {
-                            val scale = maxRadius / dist
-                            dx *= scale
-                            dy *= scale
-                        }
-                        knobOffset = Offset(dx, dy)
-                        val nx = dx / maxRadius
-                        val ny = dy / maxRadius
-                        val dead = 0.28f
-                        applyStick(
-                            u = ny < -dead,
-                            d = ny > dead,
-                            l = nx < -dead,
-                            r = nx > dead
-                        )
-                    }
-
-                    updateStick(down.position)
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || !change.pressed) {
-                                change?.consume()
-                                break
+                        fun updateStick(pos: Offset) {
+                            var dx = pos.x - cx
+                            var dy = pos.y - cy
+                            val dist = hypot(dx, dy)
+                            if (dist > maxRadius) {
+                                val scale = maxRadius / dist
+                                dx *= scale
+                                dy *= scale
                             }
-                            change.consume()
-                            updateStick(change.position)
+                            knobOffset = Offset(dx, dy)
+                            val nx = dx / maxRadius
+                            val ny = dy / maxRadius
+                            val dead = 0.28f
+                            applyStick(u = ny < -dead, d = ny > dead, l = nx < -dead, r = nx > dead)
                         }
-                    } finally {
-                        isActive = false
-                        knobOffset = Offset.Zero
-                        applyStick(false, false, false, false)
+
+                        updateStick(down.position)
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) {
+                                    change?.consume()
+                                    break
+                                }
+                                change.consume()
+                                updateStick(change.position)
+                            }
+                        } finally {
+                            isActive = false
+                            knobOffset = Offset.Zero
+                            applyStick(false, false, false, false)
+                        }
                     }
                 }
-            }
+            )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val outerR = this.size.minDimension / 2f - 2f
+            drawCircle(color = PadSurface, radius = outerR)
             drawCircle(
-                color = PadSurface,
-                radius = outerR
-            )
-            drawCircle(
-                color = if (isActive) Color.White else PadBorder,
+                color = if (isSelected) PadSelectedBorder else if (isActive) Color.White else PadBorder,
                 radius = outerR,
-                style = Stroke(width = 2.5f)
+                style = Stroke(width = if (isSelected) 4f else 2.5f)
             )
             val center = Offset(this.size.width / 2f, this.size.height / 2f) + knobOffset
             val knobR = outerR * 0.44f
-            drawCircle(
-                color = if (isActive) PadPressed else Color(0xD938181E),
-                radius = knobR,
-                center = center
-            )
-            drawCircle(
-                color = if (isActive) Color.White else PadBorder,
-                radius = knobR,
-                center = center,
-                style = Stroke(width = 2.5f)
-            )
+            drawCircle(color = if (isActive) PadPressed else Color(0xD938181E), radius = knobR, center = center)
+            drawCircle(color = if (isActive) Color.White else PadBorder, radius = knobR, center = center, style = Stroke(width = 2.5f))
         }
         if (!isActive) {
             Text(label, color = PadText.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.Bold)

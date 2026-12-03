@@ -79,6 +79,16 @@ object RuntimeEngine {
         }
     }
 
+    fun getVortekMemoryMb(context: Context): Int {
+        val prefs = context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE)
+        return prefs.getInt("vortek_vram_mb", 6144).coerceIn(1024, 16384)
+    }
+
+    fun setVortekMemoryMb(context: Context, mb: Int) {
+        val prefs = context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putInt("vortek_vram_mb", mb.coerceIn(1024, 16384)).apply()
+    }
+
     fun getDriverMode(context: Context): String {
         return context.getSharedPreferences("ggps4_prefs", Context.MODE_PRIVATE)
             .getString("driver_mode", "system") ?: "system"
@@ -432,6 +442,7 @@ object RuntimeEngine {
             turnipDriverPath = turnipDriver?.absolutePath,
             surfaceWidth = res.width,
             surfaceHeight = res.height,
+            maxDeviceMemoryMb = getVortekMemoryMb(context),
             onLog = onLog,
             onFrameReady = onFrameReady
         )

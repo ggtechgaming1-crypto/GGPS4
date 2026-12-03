@@ -186,6 +186,18 @@ jobs:
           '
           sed -i 's|src/timeline_semaphore.c)|src/timeline_semaphore.c src/ahb_bridge.c)|' vortek-server/CMakeLists.txt
           sed -i 's|VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB|VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB|' vortek-server/src/xwindow_swapchain.c
+          python3 -c '
+          import pathlib, re
+          for f in pathlib.Path("vortek-server/src").glob("*.c"):
+              s = f.read_text(encoding="utf-8", errors="ignore")
+              if f.name == "vk_context.c" and "VK_EXT_vertex_input_dynamic_state" not in s:
+                  m = re.search(r"static\s+bool\s+isExtensionSupported\([^)]*\)\s*\{", s)
+                  if m:
+                      guard = "\n    if (strcmp(extensionName, \"VK_EXT_vertex_input_dynamic_state\") == 0 || strcmp(extensionName, \"VK_EXT_extended_dynamic_state3\") == 0 || strcmp(extensionName, \"VK_EXT_graphics_pipeline_library\") == 0 || strcmp(extensionName, \"VK_EXT_shader_object\") == 0) return false;"
+                      s = s[:m.end()] + guard + s[m.end():]
+                      f.write_text(s, encoding="utf-8")
+                      print("[PATCHED] Filtered untransported extensions in", f.name)
+          '
 
           cmake -S libadrenotools -B build-adreno -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
@@ -205,6 +217,7 @@ jobs:
           patchelf --set-soname libwinlator.so "$JNILIBS/libwinlator.so" || true
 
           cmake -S vortek-server -B build-vortek -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-31 \

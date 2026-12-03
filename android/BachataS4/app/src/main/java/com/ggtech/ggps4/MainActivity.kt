@@ -58,7 +58,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 private val BgObsidian = Color(0xFF120608)
@@ -139,6 +143,8 @@ fun Ggps4Screen() {
 
     // True Real-Time FPS Tracking (directly from Vortek presented frames)
     val frameCounter = remember { AtomicInteger(0) }
+    val pendingFrame = remember { AtomicReference<Bitmap?>(null) }
+    var isEditControllerMode by remember { mutableStateOf(false) }
     var realFps by remember { mutableIntStateOf(0) }
     var realFrameMs by remember { mutableStateOf(0f) }
 
@@ -186,12 +192,20 @@ fun Ggps4Screen() {
     var patch60Fps by remember { mutableStateOf(prefs.getBoolean("patch_60fps", true)) }
     var patchSkipIntro by remember { mutableStateOf(prefs.getBoolean("patch_skip_intro", true)) }
 
-    // Orientation switch: Portrait in menus, SensorLandscape ONLY during gameplay
+    // Orientation + Immersive Fullscreen
     LaunchedEffect(activeGame != null) {
-        activity?.requestedOrientation = if (activeGame != null) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val act = activity ?: return@LaunchedEffect
+        val win = act.window
+        val insets = WindowInsetsControllerCompat(win, win.decorView)
+        if (activeGame != null) {
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insets.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            WindowCompat.setDecorFitsSystemWindows(win, true)
+            insets.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -301,8 +315,12 @@ fun Ggps4Screen() {
             },
             onFrameReady = { bmp ->
                 frameCounter.incrementAndGet()
-                activity?.runOnUiThread {
-                    currentFrame = bmp
+                val prev = pendingFrame.getAndSet(bmp)
+                if (prev == null) {
+                    activity?.runOnUiThread {
+                        val latest = pendingFrame.getAndSet(null)
+                        if (latest != null) currentFrame = latest
+                    }
                 }
             },
             onExit = { _ ->
@@ -369,6 +387,8 @@ fun Ggps4Screen() {
                         showAnalogSticks = ctrlAnalogSticks,
                         hapticsEnabled = ctrlHaptics
                     ),
+                    isEditMode = isEditControllerMode,
+                    onExitEditMode = { isEditControllerMode = false },
                     onKeyChange = { keycode, pressed ->
                         RuntimeEngine.sendKey(keycode, pressed)
                     },
@@ -386,8 +406,8 @@ fun Ggps4Screen() {
                 val msStr = if (realFps > 0) String.format(Locale.US, " • %.1fms", realFrameMs) else ""
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 94.dp, top = 8.dp)
+                        .align(Alignment.TopCenter)
+                        .padding(top = if (onScreenControls) 42.dp else 8.dp)
                         .background(Color(0xB8120608), RoundedCornerShape(8.dp))
                         .border(1.dp, BorderGold, RoundedCornerShape(8.dp))
                         .padding(horizontal = 9.dp, vertical = 4.dp),
@@ -602,6 +622,24 @@ fun Ggps4Screen() {
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.8.sp
                         )
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AccentCrimson)
+                                .border(1.dp, AccentGold, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onScreenControls = true
+                                    showLogsFullscreen = false
+                                    showQuickDrawer = false
+                                    isEditControllerMode = true
+                                }
+                                .padding(vertical = 9.dp)
+                        ) {
+                            Text("✎ Customize Layout / Add Combo", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
 
                         DrawerToggleRow(
                             label = "Dual Analog Sticks + L3/R3",
@@ -1423,11 +1461,16 @@ fun Ggps4Screen() {
                                                 val tokens = Regex("[A-Za-z0-9_./+:-]{4,}").findAll(printable).map { it.value }
                                                     .filter { t ->
                                                         t.contains(".so") || t.contains("SIG") || t.contains("SEGV") ||
+                                                            t.startsWith("vt_") || t.startsWith("vk") || t.startsWith("Vk") ||
+                                                            t.startsWith("tu_") || t.startsWith("ir3_") ||
+                                                            t.contains("XWindow") || t.contains("handle", true) ||
+                                                            t.contains("abort", true) || t.contains("fault", true) ||
                                                             t.contains("ggps4", true) || t.contains("vortek", true) ||
-                                                            t.contains("vulkan", true) || t.contains("X11", true) ||
-                                                            t.contains("Error", true) || t.contains("Exception", true)
+                                                            t.contains("vulkan", true) || t.contains("freedreno", true) ||
+                                                            t.contains("adreno", true) || t.contains("Error", true) ||
+                                                            t.contains("Exception", true)
                                                     }
-                                                    .distinct().take(80).toList()
+                                                    .distinct().take(120).toList()
                                                 "TraceBytes=${bytes.size}\n" + tokens.joinToString("\n")
                                             } ?: "No trace stream"
                                         } catch (e: Exception) { "TraceReadError: ${e.message}" }
@@ -1438,6 +1481,15 @@ fun Ggps4Screen() {
                                 sb.append("Requires Android 11+\n")
                             }
                             try {
+                                val rtDir = RuntimeEngine.getRuntimeDir(context)
+                                listOf(
+                                    File(rtDir, "bin/user/log/shad_log.txt"),
+                                    File(rtDir, "user/log/shad_log.txt"),
+                                    File(rtDir, ".local/share/shadPS4/log/shad_log.txt")
+                                ).firstOrNull { it.exists() }?.let { sl ->
+                                    sb.append("--- shad_log.txt (last 60 lines) ---\n")
+                                    sb.append(sl.readLines().takeLast(60).joinToString("\n")).append("\n\n")
+                                }
                                 val gameDir = File(gamesDirPath)
                                 val logFiles = gameDir.walkTopDown().maxDepth(3)
                                     .filter { it.isFile && it.length() < 2_000_000L && (it.name.endsWith(".log", true) || it.name.endsWith(".txt", true)) }

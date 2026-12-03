@@ -20,8 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 class VortekOptions {
     @JvmField var exposedDeviceExtensions: Array<String> = emptyArray()
     @JvmField var vkMaxVersion: Int = (1 shl 22) or (3 shl 12)
-    @JvmField var maxDeviceMemory: Short = 4096
-    @JvmField var imageCacheSize: Short = 256
+    @JvmField var maxDeviceMemory: Short = 6144
+    @JvmField var imageCacheSize: Short = 512
     @JvmField var resourceMemoryType: Byte = 0
 }
 
@@ -31,6 +31,7 @@ class VortekRendererComponent(
     private val turnipDriverPath: String?,
     private val surfaceWidth: Int = 1280,
     private val surfaceHeight: Int = 720,
+    private val maxDeviceMemoryMb: Int = 6144,
     private val onLog: (String) -> Unit,
     private val onFrameReady: (Bitmap) -> Unit
 ) {
@@ -158,7 +159,7 @@ class VortekRendererComponent(
                             try { destroyVkContext(contextPtr) } catch (_: Exception) {}
                             contextPtr = 0L
                         }
-                        contextPtr = createVkContext(rawFd, VortekOptions())
+                        contextPtr = createVkContext(rawFd, VortekOptions().apply { maxDeviceMemory = maxDeviceMemoryMb.coerceIn(1024, 16384).toShort() })
                         onLog("[Vortek] VkContext created (ptr=0x${contextPtr.toString(16)})")
                         if (contextPtr == 0L) break
                     }
