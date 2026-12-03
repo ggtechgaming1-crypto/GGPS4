@@ -436,6 +436,7 @@ object RuntimeEngine {
         val x11Display = x11Server.start()
         embeddedX11 = x11Server
         val socketFile = File(context.filesDir, "vortek.sock")
+        try { android.system.Os.setenv("TU_DEBUG", "sysmem", true) } catch (_: Throwable) {}
         val renderer = VortekRendererComponent(
             socketFile = socketFile,
             nativeLibDir = nativeLibDir.absolutePath,
@@ -563,6 +564,7 @@ object RuntimeEngine {
                 if (vortekIcd.exists()) {
                     env["VK_ICD_FILENAMES"] = vortekIcd.absolutePath
                     env["VK_DRIVER_FILES"] = vortekIcd.absolutePath
+                    env["TU_DEBUG"] = "sysmem"
                 }
 
                 pb.redirectErrorStream(true)
