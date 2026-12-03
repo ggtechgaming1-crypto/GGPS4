@@ -1490,7 +1490,7 @@ fun Ggps4Screen() {
                                 ).firstOrNull { it.exists() }?.let { sl ->
                                     try {
                                         val proc = Runtime.getRuntime().exec(
-                                            arrayOf("logcat", "-d", "-v", "brief", "-s", "Bachata.Vortek.GpuTrack:*", "Bachata-Vortek-VramUp:*")
+                                            arrayOf("logcat", "-d", "-v", "brief", "--pid=${android.os.Process.myPid()}", "*:W")
                                         )
                                         val gpuLines = proc.inputStream.bufferedReader().use { it.readLines() }.takeLast(80)
                                         proc.destroy()
