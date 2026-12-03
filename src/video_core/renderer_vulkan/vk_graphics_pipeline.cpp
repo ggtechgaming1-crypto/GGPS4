@@ -276,14 +276,14 @@ GraphicsPipeline::GraphicsPipeline(
     for (u32 i = 0; i < key.num_color_attachments; i++) {
         const auto& control = key.blend_controls[i];
 
-        const auto src_color = LiverpoolToVK::BlendFactor(control.color_src_factor);
-        const auto dst_color = LiverpoolToVK::BlendFactor(control.color_dst_factor);
+        auto src_color = LiverpoolToVK::BlendFactor(control.color_src_factor);
+        auto dst_color = LiverpoolToVK::BlendFactor(control.color_dst_factor);
         const auto color_blend = LiverpoolToVK::BlendOp(control.color_func);
 
-        const auto src_alpha = control.separate_alpha_blend
+        auto src_alpha = control.separate_alpha_blend
                                    ? LiverpoolToVK::BlendFactor(control.alpha_src_factor)
                                    : src_color;
-        const auto dst_alpha = control.separate_alpha_blend
+        auto dst_alpha = control.separate_alpha_blend
                                    ? LiverpoolToVK::BlendFactor(control.alpha_dst_factor)
                                    : dst_color;
         const auto alpha_blend =
