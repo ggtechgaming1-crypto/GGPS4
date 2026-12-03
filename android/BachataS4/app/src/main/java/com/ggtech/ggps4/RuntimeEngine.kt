@@ -565,10 +565,15 @@ object RuntimeEngine {
                     env["VK_DRIVER_FILES"] = vortekIcd.absolutePath
                 }
 
+                pb.redirectErrorStream(true)
                 val proc = pb.start()
                 activeProcess = proc
-                proc.inputStream.bufferedReader().forEachLine { line ->
-                    onLog(line)
+                proc.inputStream.bufferedReader().use { reader ->
+                    var line = reader.readLine()
+                    while (line != null) {
+                        onLog(line)
+                        line = reader.readLine()
+                    }
                 }
                 val code = proc.waitFor()
                 val logCandidates = listOf(
