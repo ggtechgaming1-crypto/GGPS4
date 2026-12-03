@@ -1488,6 +1488,21 @@ fun Ggps4Screen() {
                                     File(rtDir, "user/log/shad_log.txt"),
                                     File(rtDir, ".local/share/shadPS4/log/shad_log.txt")
                                 ).firstOrNull { it.exists() }?.let { sl ->
+                                    try {
+                                        val proc = Runtime.getRuntime().exec(
+                                            arrayOf("logcat", "-d", "-v", "brief", "-s", "Bachata.Vortek.GpuTrack:*", "Bachata-Vortek-VramUp:*")
+                                        )
+                                        val gpuLines = proc.inputStream.bufferedReader().use { it.readLines() }.takeLast(80)
+                                        proc.destroy()
+                                        sb.append("--- Vortek GpuTrack (last 80 lines) ---\n")
+                                        if (gpuLines.isEmpty()) {
+                                            sb.append("(no GpuTrack logcat entries)\n\n")
+                                        } else {
+                                            sb.append(gpuLines.joinToString("\n")).append("\n\n")
+                                        }
+                                    } catch (e: Throwable) {
+                                        sb.append("--- Vortek GpuTrack error: ${e.message} ---\n\n")
+                                    }
                                     sb.append("--- shad_log.txt (last 60 lines) ---\n")
                                     sb.append(sl.readLines().takeLast(60).joinToString("\n")).append("\n\n")
                                 }
