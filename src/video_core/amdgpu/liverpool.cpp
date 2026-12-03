@@ -1,3 +1,5 @@
+#include <thread>
+#include <chrono>
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -149,10 +151,17 @@ void Liverpool::Process(std::stop_token stoken) {
             task.resume();
             in_gfx_task.store(false, std::memory_order_relaxed);
 #ifdef ENABLE_BACHATA_RUNTIME
-            if (++debug_resume_count % 1'000 == 0) {
+            if (++debug_resume_count % 500'000 == 0) {
                 LOG_WARNING(Render_Vulkan,
                             "GPU coroutine active resumes={} queue={} opcode={:#x} submits={}",
                             debug_resume_count, curr_qid, debug_last_opcode, num_submits.load());
+            }
+            if (!task.done() && num_submits.load(std::memory_order_relaxed) <= 1) {
+                if ((debug_resume_count & 63) == 0) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(100));
+                } else {
+                    std::this_thread::yield();
+                }
             }
 #endif
 
