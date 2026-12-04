@@ -74,7 +74,7 @@ object RuntimeEngine {
                 var txt = cfg.readText()
                 txt = Regex("""(?m)^screenWidth\s*=\s*\d+""").replace(txt, "screenWidth = $width")
                 txt = Regex("""(?m)^screenHeight\s*=\s*\d+""").replace(txt, "screenHeight = $height")
-                txt = Regex("""(?m)^copyGPUBuffers\s*=\s*(true|false)""").replace(txt, "copyGPUBuffers = true")
+                txt = Regex("""(?m)^copyGPUBuffers\s*=\s*(true|false)""").replace(txt, "copyGPUBuffers = false")
                 txt = Regex("""(?m)^vkValidationCore\s*=\s*(true|false)""").replace(txt, "vkValidationCore = false")
                 cfg.writeText(txt)
             } catch (_: Exception) {}
@@ -528,15 +528,17 @@ object RuntimeEngine {
                 val runtimeBinPath = File(runtimeRoot, "bin").absolutePath
                 env["BOX64_PATH"] = runtimeBinPath
                 env["PATH"] = "$runtimeBinPath:${System.getenv("PATH") ?: "/system/bin"}"
-                env["BOX64_LOG"] = "1"
-                env["BOX64_NOBANNER"] = "0"
+                env["BOX64_LOG"] = "0"
+                env["BOX64_NOBANNER"] = "1"
                 env["BOX64_DYNAREC"] = "1"
                 val gameCfg = GameConfigManager.loadConfig(context, game.titleId)
                 GameConfigManager.applyConfigToShadPs4(context, runtimeRoot, game.titleId)
                 env["BOX64_DYNAREC_SAFEFLAGS"] = gameCfg.box64SafeFlags.toString()
                 env["BOX64_DYNAREC_STRONGMEM"] = gameCfg.box64StrongMem.toString()
                 env["BOX64_DYNAREC_BIGBLOCK"] = gameCfg.box64BigBlock.toString()
-                env["BOX64_DYNAREC_CALLRET"] = "0"
+                env["BOX64_DYNAREC_CALLRET"] = "1"
+    env["BOX64_DYNAREC_FASTNAN"] = "1"
+    env["BOX64_DYNAREC_FASTROUND"] = "1"
                 env["BOX64_DYNAREC_FORWARD"] = gameCfg.box64Forward.toString()
                 env["BOX64_VULKAN"] = "1"
                 env["DISPLAY"] = x11Display
