@@ -541,6 +541,7 @@ object RuntimeEngine {
                 env["BOX64_VULKAN"] = "1"
                 env["DISPLAY"] = x11Display
                 env["SDL_VIDEODRIVER"] = "x11"
+                env["SDL_VIDEO_X11_XINPUT2"] = "0"
                 env["XDG_SESSION_TYPE"] = "x11"
                 env["BACHATA_VORTEK_SOCKET"] = socketFile.absolutePath
                 env["BACHATA_VORTEK_LOG_LEVEL"] = "1"
@@ -572,11 +573,11 @@ object RuntimeEngine {
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
                 activeProcess = proc
-                val lastLines = ArrayDeque<String>(30)
+                val lastLines = ArrayDeque<String>(85)
                 proc.inputStream.bufferedReader().use { reader ->
                     var line = reader.readLine()
                     while (line != null) {
-                        if (lastLines.size >= 25) lastLines.removeFirst()
+                        if (lastLines.size >= 80) lastLines.removeFirst()
                         lastLines.addLast(line)
                         onLog(line)
                         line = reader.readLine()
