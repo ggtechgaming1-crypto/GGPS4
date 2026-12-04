@@ -8,7 +8,10 @@ import org.bachatas4.xserver.xserver.ScreenInfo
 import org.bachatas4.xserver.xserver.XClientConnectionHandler
 import org.bachatas4.xserver.xserver.XClientRequestHandler
 import org.bachatas4.xserver.xserver.XKeycode
+import org.bachatas4.xserver.xserver.Window
+import org.bachatas4.xserver.xserver.WindowManager
 import org.bachatas4.xserver.xserver.XServer
+import org.bachatas4.xserver.xserver.events.Event
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
@@ -149,16 +152,50 @@ class EmbeddedX11Server(
         }
     }
 
+    private fun findKeyWindow(win: Window?, root: Window): Window? {
+        if (win == null) return null
+        val children = win.children
+        if (children != null) {
+            for (i in children.size - 1 downTo 0) {
+                val found = findKeyWindow(children[i], root)
+                if (found != null) return found
+            }
+        }
+        if (win != root && win.attributes.isEnabled && win.hasEventListenerFor(Event.KEY_PRESS)) {
+            return win
+        }
+        return null
+    }
+
+    private fun ensureGameWindowFocused(server: XServer) {
+        try {
+            val wm = server.windowManager ?: return
+            val focused = wm.focusedWindow
+            if (focused != null && focused != wm.rootWindow && focused.hasEventListenerFor(Event.KEY_PRESS)) {
+                return
+            }
+            val candidate = findKeyWindow(wm.rootWindow, wm.rootWindow)
+            if (candidate != null) {
+                wm.setFocus(candidate, WindowManager.FocusRevertTo.POINTER_ROOT)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     fun injectKeyPress(keycode: XKeycode) {
         try {
-            xServer?.injectKeyPress(keycode)
+            val srv = xServer ?: return
+            ensureGameWindowFocused(srv)
+            srv.injectKeyPress(keycode)
         } catch (_: Throwable) {
         }
     }
 
     fun injectKeyRelease(keycode: XKeycode) {
         try {
-            xServer?.injectKeyRelease(keycode)
+            val srv = xServer ?: return
+            ensureGameWindowFocused(srv)
+            srv.injectKeyRelease(keycode)
         } catch (_: Throwable) {
         }
     }

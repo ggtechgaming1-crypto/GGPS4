@@ -67,10 +67,10 @@ private val PadPressed = Color(0xE6D92332)
 private val PadBorder = Color(0xB8E6B87D)
 private val PadSelectedBorder = Color(0xFF4ADE80)
 private val PadText = Color(0xFFF8FAFC)
-private val PsTriangleColor = Color(0xFF4ADE80)
-private val PsCircleColor = Color(0xFFF87171)
-private val PsCrossColor = NeonBlue
-private val PsSquareColor = Color(0xFFF472B6)
+private val PsTriangleColor = Color(0xFF00FF88)
+private val PsCircleColor = Color(0xFFFF3366)
+private val PsCrossColor = Color(0xFF00F0FF)
+private val PsSquareColor = Color(0xFFC084FC)
 
 private val ComboKeyCatalog: List<Pair<String, XKeycode>> = listOf(
     "L1" to XKeycode.KEY_Q,
@@ -91,15 +91,6 @@ private val ComboKeyCatalog: List<Pair<String, XKeycode>> = listOf(
     "TOUCHPAD" to XKeycode.KEY_SPACE,
     "SHARE" to XKeycode.KEY_F12
 )
-
-
-// GGPAD Neon Glow Palette
-private val NeonCyan = Color(0xFF00F0FF)
-private val NeonBlue = NeonCyan
-private val NeonPurple = Color(0xFFC084FC)
-private val NeonGreen = NeonGreen
-private val NeonRed = Color(0xFFFF4D6D)
-private val NeonDarkGlass = Color(0x6607111F)
 
 private val ComboKeyMap: Map<String, XKeycode> = ComboKeyCatalog.toMap()
 
@@ -926,14 +917,14 @@ private fun VirtualAnalogStick(
             val outerR = this.size.minDimension / 2f - 2f
             drawCircle(color = PadSurface, radius = outerR)
             drawCircle(
-                color = if (isSelected) PadSelectedBorder else if (isActive) Color.White else PadBorder,
+                color = if (isSelected) PadSelectedBorder else if (isActive) Color(0xFF00F0FF) else PadBorder,
                 radius = outerR,
                 style = Stroke(width = if (isSelected) 4f else 2.5f)
             )
             val center = Offset(this.size.width / 2f, this.size.height / 2f) + knobOffset
             val knobR = outerR * 0.44f
-            drawCircle(color = if (isActive) PadPressed else Color(0xD938181E), radius = knobR, center = center)
-            drawCircle(color = if (isActive) Color.White else PadBorder, radius = knobR, center = center, style = Stroke(width = 2.5f))
+            drawCircle(color = if (isActive) PadPressed else Color(0xBB0A2540), radius = knobR, center = center)
+            drawCircle(color = if (isActive) Color(0xFF00F0FF) else PadBorder, radius = knobR, center = center, style = Stroke(width = 2.5f))
         }
         if (!isActive) {
             Text(label, color = PadText.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
