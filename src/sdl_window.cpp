@@ -41,6 +41,44 @@ namespace Frontend {
 
 using namespace Libraries::Pad;
 
+
+#ifdef __linux__
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <cstring>
+#include <thread>
+
+static void StartDirectUdpInputBridge(Input::GameController* controller) {
+    if (!controller) return;
+    std::thread([controller]() {
+        int sock = socket(AF_INET, SOCK_DGRAM, 0);
+        if (sock < 0) return;
+        int opt = 1;
+        setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(41964);
+        if (bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+            close(sock);
+            return;
+        }
+        uint8_t buf[8];
+        while (true) {
+            ssize_t n = recv(sock, buf, sizeof(buf), 0);
+            if (n >= 5) {
+                uint32_t mask = 0;
+                std::memcpy(&mask, buf, 4);
+                bool pressed = buf[4] != 0;
+                controller->Button(static_cast<Libraries::Pad::OrbisPadButtonDataOffset>(mask), pressed);
+            }
+        }
+    }).detach();
+}
+#endif
+
 static OrbisPadButtonDataOffset SDLGamepadToOrbisButton(u8 button) {
     using OPBDO = OrbisPadButtonDataOffset;
 
@@ -183,6 +221,9 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, Input::GameControllers* controller
     // input handler init-s
     Input::ControllerOutput::LinkJoystickAxes();
     Input::ParseInputConfig(std::string(Common::ElfInfo::Instance().GameSerial()));
+#ifdef __linux__
+    StartDirectUdpInputBridge(controllers[0]);
+#endif
 #ifndef ENABLE_BACHATA_RUNTIME
     controllers.TryOpenSDLControllers();
 #endif

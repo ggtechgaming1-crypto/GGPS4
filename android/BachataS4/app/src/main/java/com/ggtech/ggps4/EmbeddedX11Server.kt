@@ -7,6 +7,9 @@ import org.bachatas4.xserver.xconnector.XConnectorEpoll
 import org.bachatas4.xserver.xserver.ScreenInfo
 import org.bachatas4.xserver.xserver.XClientConnectionHandler
 import org.bachatas4.xserver.xserver.XClientRequestHandler
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import org.bachatas4.xserver.xserver.XKeycode
 import org.bachatas4.xserver.xserver.Window
 import org.bachatas4.xserver.xserver.WindowManager
@@ -181,27 +184,54 @@ class EmbeddedX11Server(
         }
     }
 
-    fun injectKeyPress(keycode: XKeycode) {
-        val srv = xServer ?: return
+    private val udpSocket: DatagramSocket by lazy { DatagramSocket() }
+    private val loopbackAddr: InetAddress by lazy { InetAddress.getByName("127.0.0.1") }
+
+    private fun mapKeycodeToOrbisMask(keycode: XKeycode): Int = when (keycode) {
+        XKeycode.KEY_X -> 0x2        // L3
+        XKeycode.KEY_M -> 0x4        // R3
+        XKeycode.KEY_ENTER -> 0x8    // Options
+        XKeycode.KEY_UP, XKeycode.KEY_W -> 0x10      // Up
+        XKeycode.KEY_RIGHT, XKeycode.KEY_D -> 0x20   // Right
+        XKeycode.KEY_DOWN, XKeycode.KEY_S -> 0x40    // Down
+        XKeycode.KEY_LEFT, XKeycode.KEY_A -> 0x80    // Left
+        XKeycode.KEY_E -> 0x100      // L2
+        XKeycode.KEY_O -> 0x200      // R2
+        XKeycode.KEY_Q -> 0x400      // L1
+        XKeycode.KEY_U -> 0x800      // R1
+        XKeycode.KEY_C -> 0x1000     // Triangle
+        XKeycode.KEY_B -> 0x2000     // Circle
+        XKeycode.KEY_N -> 0x4000     // Cross
+        XKeycode.KEY_V -> 0x8000     // Square
+        XKeycode.KEY_SPACE -> 0x100000 // TouchPad
+        else -> 0
+    }
+
+    private fun sendUdpPadEvent(keycode: XKeycode, pressed: Boolean) {
+        val mask = mapKeycodeToOrbisMask(keycode)
+        if (mask == 0) return
         inputExecutor.execute {
             try {
-                srv.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.INPUT_DEVICE).use {
-                    ensureGameWindowFocusedLocked(srv)
-                    srv.keyboard.setKeyPress(keycode.id, 0)
-                }
+                val buf = byteArrayOf(
+                    (mask and 0xFF).toByte(),
+                    ((mask ushr 8) and 0xFF).toByte(),
+                    ((mask ushr 16) and 0xFF).toByte(),
+                    ((mask ushr 24) and 0xFF).toByte(),
+                    if (pressed) 1.toByte() else 0.toByte()
+                )
+                udpSocket.send(DatagramPacket(buf, buf.size, loopbackAddr, 41964))
             } catch (_: Throwable) {
             }
         }
     }
 
+    fun injectKeyPress(keycode: XKeycode) {
+        sendUdpPadEvent(keycode, true)
+    }
+
     fun injectKeyRelease(keycode: XKeycode) {
-        val srv = xServer ?: return
-        inputExecutor.execute {
-            try {
-                srv.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.INPUT_DEVICE).use {
-                    ensureGameWindowFocusedLocked(srv)
-                    srv.keyboard.setKeyRelease(keycode.id)
-                }
+        sendUdpPadEvent(keycode, false)
+    }
             } catch (_: Throwable) {
             }
         }
