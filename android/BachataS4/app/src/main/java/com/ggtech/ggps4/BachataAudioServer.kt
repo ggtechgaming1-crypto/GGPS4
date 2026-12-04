@@ -3,33 +3,31 @@ package com.ggtech.ggps4
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.os.Build
+import android.net.LocalServerSocket
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import java.io.DataInputStream
 import java.io.File
-import java.net.StandardProtocolFamily
-import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.channels.ServerSocketChannel
-import java.nio.channels.SocketChannel
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
 class BachataAudioServer(private val socketFile: File) {
     private val running = AtomicBoolean(false)
-    private var serverChannel: ServerSocketChannel? = null
-    private val clients = CopyOnWriteArrayList<SocketChannel>()
+    private var bindSocket: LocalSocket? = null
+    private var serverSocket: LocalServerSocket? = null
+    private val clients = CopyOnWriteArrayList<LocalSocket>()
 
     fun start(onLog: (String) -> Unit = {}) {
-        if (Build.VERSION.SDK_INT < 34) {
-            onLog("[GGPS4-AUDIO] Requires Android 14+ for UNIX domain socket")
-            return
-        }
         stop()
         try {
             if (socketFile.exists()) socketFile.delete()
-            val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
-            server.bind(UnixDomainSocketAddress.of(socketFile.toPath()))
-            serverChannel = server
+            val local = LocalSocket(LocalSocket.SOCKET_STREAM)
+            local.bind(LocalSocketAddress(socketFile.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
+            val server = LocalServerSocket(local.fileDescriptor)
+            bindSocket = local
+            serverSocket = server
             running.set(true)
             Thread({
                 while (running.get()) {
@@ -48,36 +46,27 @@ class BachataAudioServer(private val socketFile: File) {
         }
     }
 
-    private fun readFully(ch: SocketChannel, buf: ByteBuffer): Boolean {
-        buf.clear()
-        while (buf.hasRemaining()) {
-            val n = ch.read(buf)
-            if (n <= 0) return false
-        }
-        buf.flip()
-        return true
-    }
-
-    private fun handleClient(ch: SocketChannel) {
+    private fun handleClient(client: LocalSocket) {
         var track: AudioTrack? = null
-        val hdr = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
         try {
+            val input = DataInputStream(client.inputStream)
+            val hdrBytes = ByteArray(5)
             while (running.get()) {
-                if (!readFully(ch, hdr)) break
+                input.readFully(hdrBytes)
+                val hdr = ByteBuffer.wrap(hdrBytes).order(ByteOrder.LITTLE_ENDIAN)
                 val code = hdr.get().toInt() and 0xFF
                 val size = hdr.int
                 if (size < 0 || size > 4 * 1024 * 1024) break
-                val payload = if (size > 0) {
-                    val p = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
-                    if (!readFully(ch, p)) break
-                    p
+                val payloadBytes = if (size > 0) {
+                    ByteArray(size).also { input.readFully(it) }
                 } else null
 
                 when (code) {
                     4 -> { // Prepare
-                        if (payload != null && payload.remaining() >= 10) {
+                        if (payloadBytes != null && payloadBytes.size >= 10) {
+                            val payload = ByteBuffer.wrap(payloadBytes).order(ByteOrder.LITTLE_ENDIAN)
                             val channels = payload.get().toInt() and 0xFF
-                            payload.get() // sample type (always S16 stereo from ConvertPcmToStereo)
+                            payload.get() // sample type (S16 stereo)
                             val sampleRate = payload.int.coerceIn(8000, 192000)
                             val reqBuf = payload.int
                             val chMask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
@@ -105,9 +94,8 @@ class BachataAudioServer(private val socketFile: File) {
                         }
                     }
                     5 -> { // Write PCM
-                        if (payload != null && track != null) {
-                            val arr = payload.array()
-                            track.write(arr, 0, arr.size)
+                        if (payloadBytes != null && track != null) {
+                            track.write(payloadBytes, 0, payloadBytes.size)
                         }
                     }
                     0 -> break // Close
@@ -116,15 +104,17 @@ class BachataAudioServer(private val socketFile: File) {
         } catch (_: Exception) {
         } finally {
             try { track?.stop(); track?.release() } catch (_: Exception) {}
-            try { ch.close() } catch (_: Exception) {}
-            clients.remove(ch)
+            try { client.close() } catch (_: Exception) {}
+            clients.remove(client)
         }
     }
 
     fun stop() {
         running.set(false)
-        try { serverChannel?.close() } catch (_: Exception) {}
-        serverChannel = null
+        try { serverSocket?.close() } catch (_: Exception) {}
+        try { bindSocket?.close() } catch (_: Exception) {}
+        serverSocket = null
+        bindSocket = null
         clients.forEach { try { it.close() } catch (_: Exception) {} }
         clients.clear()
         try { if (socketFile.exists()) socketFile.delete() } catch (_: Exception) {}
