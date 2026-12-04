@@ -369,7 +369,7 @@ public:
     /// falls back to ordinary descriptor sets on all code paths. Mali/Immortalis drivers
     /// do not expose this extension, so it must be optional (Bachata-S4 local fix).
     bool IsPushDescriptorSupported() const {
-        return push_descriptor;
+        return false;
     }
 
     /// Returns true if VK_EXT_vertex_attribute_divisor is supported. When false, instanced
