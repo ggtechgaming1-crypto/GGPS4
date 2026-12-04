@@ -23,6 +23,7 @@ object RuntimeEngine {
 
     @Volatile
     private var vortekServer: VortekRendererComponent? = null
+    private var audioServer: BachataAudioServer? = null
 
     @Volatile
     private var embeddedX11: EmbeddedX11Server? = null
@@ -564,6 +565,13 @@ object RuntimeEngine {
                     env["VK_ICD_FILENAMES"] = vortekIcd.absolutePath
                     env["VK_DRIVER_FILES"] = vortekIcd.absolutePath
                 }
+                val audioSock = File(context.filesDir, "bachata_audio.sock")
+                val aServer = BachataAudioServer(audioSock)
+                aServer.start(onLog)
+                audioServer = aServer
+                env["BACHATA_ALSA_SOCKET"] = audioSock.absolutePath
+                if (false) {
+                }
 
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
@@ -594,10 +602,37 @@ object RuntimeEngine {
         }.start()
     }
 
+    private fun killOrphanEmulatorProcesses() {
+        val myUid = android.os.Process.myUid()
+        val myPid = android.os.Process.myPid()
+        try {
+            val procDir = File("/proc")
+            procDir.listFiles()?.forEach { dir ->
+                val pid = dir.name.toIntOrNull() ?: return@forEach
+                if (pid == myPid) return@forEach
+                try {
+                    val cmdline = File(dir, "cmdline").readText()
+                    if (cmdline.contains("shadps4", ignoreCase = true) ||
+                        cmdline.contains("box64", ignoreCase = true)) {
+                        val status = File(dir, "status").readText()
+                        val uidLine = status.lineSequence().firstOrNull { it.startsWith("Uid:") }
+                        val procUid = uidLine?.split(Regex("\\s+"))?.getOrNull(1)?.toIntOrNull()
+                        if (procUid == myUid) {
+                            android.os.Process.sendSignal(pid, 9)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+    }
+
     fun stopGame() {
-        activeProcess?.destroyForcibly()
+        try { activeProcess?.destroyForcibly() } catch (_: Exception) {}
         activeProcess = null
-        vortekServer?.stop()
+        killOrphanEmulatorProcesses()
+        try { audioServer?.stop() } catch (_: Exception) {}
+        audioServer = null
+        try { vortekServer?.stop() } catch (_: Exception) {}
         try { embeddedX11?.stop() } catch (_: Exception) {}
         embeddedX11 = null
         vortekServer = null
