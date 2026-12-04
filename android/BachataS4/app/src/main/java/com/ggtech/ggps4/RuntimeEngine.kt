@@ -74,8 +74,6 @@ object RuntimeEngine {
                 var txt = cfg.readText()
                 txt = Regex("""(?m)^screenWidth\s*=\s*\d+""").replace(txt, "screenWidth = $width")
                 txt = Regex("""(?m)^screenHeight\s*=\s*\d+""").replace(txt, "screenHeight = $height")
-                txt = Regex("""(?m)^copyGPUBuffers\s*=\s*(true|false)""").replace(txt, "copyGPUBuffers = false")
-                txt = Regex("""(?m)^vkValidationCore\s*=\s*(true|false)""").replace(txt, "vkValidationCore = false")
                 cfg.writeText(txt)
             } catch (_: Exception) {}
         }
@@ -438,7 +436,6 @@ object RuntimeEngine {
         val x11Display = x11Server.start()
         embeddedX11 = x11Server
         val socketFile = File(context.filesDir, "vortek.sock")
-        try { android.system.Os.setenv("TU_DEBUG", "noubwc,noconform", true) } catch (_: Throwable) {}
         val renderer = VortekRendererComponent(
             socketFile = socketFile,
             nativeLibDir = nativeLibDir.absolutePath,
@@ -528,22 +525,19 @@ object RuntimeEngine {
                 val runtimeBinPath = File(runtimeRoot, "bin").absolutePath
                 env["BOX64_PATH"] = runtimeBinPath
                 env["PATH"] = "$runtimeBinPath:${System.getenv("PATH") ?: "/system/bin"}"
-                env["BOX64_LOG"] = "0"
-                env["BOX64_NOBANNER"] = "1"
+                env["BOX64_LOG"] = "1"
+                env["BOX64_NOBANNER"] = "0"
                 env["BOX64_DYNAREC"] = "1"
                 val gameCfg = GameConfigManager.loadConfig(context, game.titleId)
                 GameConfigManager.applyConfigToShadPs4(context, runtimeRoot, game.titleId)
                 env["BOX64_DYNAREC_SAFEFLAGS"] = gameCfg.box64SafeFlags.toString()
                 env["BOX64_DYNAREC_STRONGMEM"] = gameCfg.box64StrongMem.toString()
                 env["BOX64_DYNAREC_BIGBLOCK"] = gameCfg.box64BigBlock.toString()
-                env["BOX64_DYNAREC_CALLRET"] = "1"
-    env["BOX64_DYNAREC_FASTNAN"] = "1"
-    env["BOX64_DYNAREC_FASTROUND"] = "1"
+                env["BOX64_DYNAREC_CALLRET"] = "0"
                 env["BOX64_DYNAREC_FORWARD"] = gameCfg.box64Forward.toString()
                 env["BOX64_VULKAN"] = "1"
                 env["DISPLAY"] = x11Display
                 env["SDL_VIDEODRIVER"] = "x11"
-                env["SDL_VIDEO_X11_XINPUT2"] = "0"
                 env["XDG_SESSION_TYPE"] = "x11"
                 env["BACHATA_VORTEK_SOCKET"] = socketFile.absolutePath
                 env["BACHATA_VORTEK_LOG_LEVEL"] = "1"
@@ -569,20 +563,14 @@ object RuntimeEngine {
                 if (vortekIcd.exists()) {
                     env["VK_ICD_FILENAMES"] = vortekIcd.absolutePath
                     env["VK_DRIVER_FILES"] = vortekIcd.absolutePath
-                    env["TU_DEBUG"] = "noubwc,noconform"
-        env["MESA_SHADER_CACHE_DISABLE"] = "false"
-        env["MESA_SHADER_CACHE_MAX_SIZE"] = "2G"
                 }
 
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
                 activeProcess = proc
-                val lastLines = ArrayDeque<String>(210)
                 proc.inputStream.bufferedReader().use { reader ->
                     var line = reader.readLine()
                     while (line != null) {
-                        if (lastLines.size >= 200) lastLines.removeFirst()
-                        lastLines.addLast(line)
                         onLog(line)
                         line = reader.readLine()
                     }
@@ -596,31 +584,6 @@ object RuntimeEngine {
                 val shadLog = logCandidates.firstOrNull { it.exists() }
                 if (shadLog != null) {
                     shadLog.readLines().takeLast(120).forEach { onLog("[shadPS4] $it") }
-                }
-                lastLines.forEach { onLog("[STDERR] $it") }
-                if (code != 0) {
-                    try {
-                        val report = buildString {
-                            appendLine("=== GGPS4 CRASH REPORT (Exit Code: $code) ===")
-                            appendLine("Timestamp: ${java.util.Date()}")
-                            if (shadLog != null) {
-                                appendLine("\n--- shad_log.txt (last 120 lines) ---")
-                                shadLog.readLines().takeLast(120).forEach { appendLine(it) }
-                            }
-                            appendLine("\n--- STDERR (last 200 lines) ---")
-                            lastLines.forEach { appendLine(it) }
-                        }
-                        val outFile = File("/sdcard/Download/GGPS4_crash_report.txt")
-                        if (outFile.parentFile?.canWrite() == true) {
-                            outFile.writeText(report)
-                            onLog("[GGPS4] Crash report saved: ${outFile.absolutePath}")
-                        } else {
-                            val fallback = File(runtimeRoot, "GGPS4_crash_report.txt")
-                            fallback.writeText(report)
-                            onLog("[GGPS4] Crash report saved: ${fallback.absolutePath}")
-                        }
-                    } catch (_: Throwable) {
-                    }
                 }
                 onLog("[GGPS4] Process exited with code $code")
                 onExit(code)
