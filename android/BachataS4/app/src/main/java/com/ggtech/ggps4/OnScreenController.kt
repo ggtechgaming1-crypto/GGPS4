@@ -484,7 +484,7 @@ fun BachataOnScreenController(
                             onValueChange = { setSelectedScale(selectedId!!, it) },
                             valueRange = 0.6f..1.8f,
                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                            colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFF0284C7))
+                            colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFF38BDF8))
                         )
                         Text("${(curScale * 100).roundToInt()}%", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
@@ -496,7 +496,7 @@ fun BachataOnScreenController(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0284C7))
+                            .background(Color(0xFF38BDF8))
                             .clickable { showAddComboDialog = true }
                             .padding(vertical = 7.dp)
                     ) {
@@ -586,7 +586,7 @@ fun BachataOnScreenController(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (active) Color(0xFF0284C7) else Color(0xFF162238))
+                                            .background(if (active) Color(0xFF38BDF8) else Color(0xFF162238))
                                             .border(1.dp, if (active) Color.White else PadBorder, RoundedCornerShape(8.dp))
                                             .clickable {
                                                 if (active) pickedKeys.remove(name)
@@ -621,7 +621,7 @@ fun BachataOnScreenController(
                         selectedId = newCombo.id
                         showAddComboDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8))
                 ) {
                     Text("Add Button", color = Color.White)
                 }
