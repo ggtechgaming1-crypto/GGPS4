@@ -232,10 +232,6 @@ class EmbeddedX11Server(
     fun injectKeyRelease(keycode: XKeycode) {
         sendUdpPadEvent(keycode, false)
     }
-            } catch (_: Throwable) {
-            }
-        }
-    }
 
     fun stop() {
         running = false
