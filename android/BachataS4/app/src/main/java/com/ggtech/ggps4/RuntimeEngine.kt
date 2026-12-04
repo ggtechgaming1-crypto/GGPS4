@@ -572,9 +572,12 @@ object RuntimeEngine {
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
                 activeProcess = proc
+                val lastLines = ArrayDeque<String>(30)
                 proc.inputStream.bufferedReader().use { reader ->
                     var line = reader.readLine()
                     while (line != null) {
+                        if (lastLines.size >= 25) lastLines.removeFirst()
+                        lastLines.addLast(line)
                         onLog(line)
                         line = reader.readLine()
                     }
@@ -589,6 +592,7 @@ object RuntimeEngine {
                 if (shadLog != null) {
                     shadLog.readLines().takeLast(120).forEach { onLog("[shadPS4] $it") }
                 }
+                lastLines.forEach { onLog("[STDERR] $it") }
                 onLog("[GGPS4] Process exited with code $code")
                 onExit(code)
             } catch (e: Exception) {
