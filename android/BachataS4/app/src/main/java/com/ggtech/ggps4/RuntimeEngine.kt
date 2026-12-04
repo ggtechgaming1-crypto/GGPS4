@@ -573,11 +573,11 @@ object RuntimeEngine {
                 pb.redirectErrorStream(true)
                 val proc = pb.start()
                 activeProcess = proc
-                val lastLines = ArrayDeque<String>(85)
+                val lastLines = ArrayDeque<String>(210)
                 proc.inputStream.bufferedReader().use { reader ->
                     var line = reader.readLine()
                     while (line != null) {
-                        if (lastLines.size >= 80) lastLines.removeFirst()
+                        if (lastLines.size >= 200) lastLines.removeFirst()
                         lastLines.addLast(line)
                         onLog(line)
                         line = reader.readLine()
@@ -594,6 +594,30 @@ object RuntimeEngine {
                     shadLog.readLines().takeLast(120).forEach { onLog("[shadPS4] $it") }
                 }
                 lastLines.forEach { onLog("[STDERR] $it") }
+                if (code != 0) {
+                    try {
+                        val report = buildString {
+                            appendLine("=== GGPS4 CRASH REPORT (Exit Code: $code) ===")
+                            appendLine("Timestamp: ${java.util.Date()}")
+                            if (shadLog != null) {
+                                appendLine("\n--- shad_log.txt (last 120 lines) ---")
+                                shadLog.readLines().takeLast(120).forEach { appendLine(it) }
+                            }
+                            appendLine("\n--- STDERR (last 200 lines) ---")
+                            lastLines.forEach { appendLine(it) }
+                        }
+                        val outFile = File("/sdcard/Download/GGPS4_crash_report.txt")
+                        if (outFile.parentFile?.canWrite() == true) {
+                            outFile.writeText(report)
+                            onLog("[GGPS4] Crash report saved: ${outFile.absolutePath}")
+                        } else {
+                            val fallback = File(runtimeRoot, "GGPS4_crash_report.txt")
+                            fallback.writeText(report)
+                            onLog("[GGPS4] Crash report saved: ${fallback.absolutePath}")
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
                 onLog("[GGPS4] Process exited with code $code")
                 onExit(code)
             } catch (e: Exception) {
