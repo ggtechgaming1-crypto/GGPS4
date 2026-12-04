@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -62,15 +63,15 @@ data class ComboButtonSpec(
     val scale: Float = 1.0f
 )
 
-private val PadSurface = Color(0xA60B1120)
-private val PadPressed = Color(0xD900D4FF)
-private val PadBorder = Color(0x9938BDF8)
+private val PadSurface = Color(0x42D8ECFF)
+private val PadPressed = Color(0x997DD3FC)
+private val PadBorder = Color(0xCCF0F9FF)
 private val PadSelectedBorder = Color(0xFF4ADE80)
 private val PadText = Color(0xFFF8FAFC)
-private val PsTriangleColor = Color(0xFF00FF88)
-private val PsCircleColor = Color(0xFFFF3366)
-private val PsCrossColor = Color(0xFF00F0FF)
-private val PsSquareColor = Color(0xFFC084FC)
+private val PsTriangleColor = Color(0xFF4ADE80)
+private val PsCircleColor = Color(0xFFFB7185)
+private val PsCrossColor = Color(0xFF93C5FD)
+private val PsSquareColor = Color(0xFFF0ABFC)
 
 private val ComboKeyCatalog: List<Pair<String, XKeycode>> = listOf(
     "L1" to XKeycode.KEY_Q,
@@ -334,7 +335,7 @@ fun BachataOnScreenController(
                     downKey = XKeycode.KEY_S,
                     leftKey = XKeycode.KEY_A,
                     rightKey = XKeycode.KEY_D,
-                    accentColor = Color(0xFF38BDF8),
+                    accentColor = Color(0xFFE0F2FE),
                     hapticsEnabled = config.hapticsEnabled,
                     onKey = ::dispatchKey
                 )
@@ -344,7 +345,7 @@ fun BachataOnScreenController(
                     downKey = XKeycode.KEY_K,
                     leftKey = XKeycode.KEY_J,
                     rightKey = XKeycode.KEY_L,
-                    accentColor = Color(0xFF00F0FF),
+                    accentColor = Color(0xFFBAE6FD),
                     hapticsEnabled = config.hapticsEnabled,
                     onKey = ::dispatchKey
                 )
@@ -479,7 +480,7 @@ fun BachataOnScreenController(
                             onValueChange = { setSelectedScale(selectedId!!, it) },
                             valueRange = 0.6f..1.8f,
                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                            colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFFD92332))
+                            colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFF0284C7))
                         )
                         Text("${(curScale * 100).roundToInt()}%", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
@@ -491,7 +492,7 @@ fun BachataOnScreenController(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFD92332))
+                            .background(Color(0xFF0284C7))
                             .clickable { showAddComboDialog = true }
                             .padding(vertical = 7.dp)
                     ) {
@@ -521,7 +522,7 @@ fun BachataOnScreenController(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF2B1115))
+                            .background(Color(0xFF162238))
                             .border(1.dp, PadBorder, RoundedCornerShape(8.dp))
                             .clickable {
                                 ControllerLayoutStore.resetAll(context)
@@ -545,10 +546,13 @@ fun BachataOnScreenController(
 
         AlertDialog(
             onDismissRequest = { showAddComboDialog = false },
-            containerColor = Color(0xFF1E0B0E),
+            containerColor = Color(0xF20B1324),
             title = { Text("Add Extra Multi-Key Button", color = Color(0xFF38BDF8), fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.heightIn(max = 210.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         "Tap 2 to 5 buttons below to bind them into a single combo button:",
                         color = Color(0xFFCBD5E1),
@@ -578,7 +582,7 @@ fun BachataOnScreenController(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (active) Color(0xFFD92332) else Color(0xFF2B1115))
+                                            .background(if (active) Color(0xFF0284C7) else Color(0xFF162238))
                                             .border(1.dp, if (active) Color.White else PadBorder, RoundedCornerShape(8.dp))
                                             .clickable {
                                                 if (active) pickedKeys.remove(name)
@@ -613,7 +617,7 @@ fun BachataOnScreenController(
                         selectedId = newCombo.id
                         showAddComboDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD92332))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
                 ) {
                     Text("Add Button", color = Color.White)
                 }
@@ -1046,7 +1050,7 @@ private fun DynamicFloatingAnalogZone(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 // Outer translucent cyber-glass base
                 drawCircle(
-                    color = Color(0x550B1120),
+                    color = Color(0x38D8ECFF),
                     radius = baseRadiusPx,
                     center = center
                 )
