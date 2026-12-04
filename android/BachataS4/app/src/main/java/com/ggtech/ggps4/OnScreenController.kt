@@ -22,6 +22,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -760,100 +764,137 @@ private fun DualShockDPad(
     hapticsEnabled: Boolean,
     isEditMode: Boolean,
     isSelected: Boolean,
-    onKeyChange: (XKeycode, Boolean) -> Unit
+    onKey: (XKeycode, Boolean) -> Unit
 ) {
-    var upPressed by remember { mutableStateOf(false) }
-    var downPressed by remember { mutableStateOf(false) }
-    var leftPressed by remember { mutableStateOf(false) }
-    var rightPressed by remember { mutableStateOf(false) }
-    val haptics = LocalHapticFeedback.current
+    val haptic = LocalHapticFeedback.current
+    var pressedDirs by remember { mutableStateOf(setOf<XKeycode>()) }
 
-    fun applyDirs(u: Boolean, d: Boolean, l: Boolean, r: Boolean) {
-        if (u != upPressed) { upPressed = u; onKeyChange(XKeycode.KEY_UP, u) }
-        if (d != downPressed) { downPressed = d; onKeyChange(XKeycode.KEY_DOWN, d) }
-        if (l != leftPressed) { leftPressed = l; onKeyChange(XKeycode.KEY_LEFT, l) }
-        if (r != rightPressed) { rightPressed = r; onKeyChange(XKeycode.KEY_RIGHT, r) }
+    fun updateDirs(newDirs: Set<XKeycode>) {
+        if (newDirs == pressedDirs) return
+        for (k in pressedDirs - newDirs) onKey(k, false)
+        for (k in newDirs - pressedDirs) {
+            onKey(k, true)
+            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        pressedDirs = newDirs
     }
-
-    val armThick = size * 0.34f
-    val armLen = size * 0.36f
-    val bColor = if (isSelected) PadSelectedBorder else PadBorder
 
     Box(
         modifier = Modifier
             .size(size)
             .then(
-                if (isEditMode) Modifier else Modifier.pointerInput(hapticsEnabled) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-
-                        fun updateFromPos(pos: Offset) {
-                            val cx = this@awaitEachGesture.size.width / 2f
-                            val cy = this@awaitEachGesture.size.height / 2f
-                            val dx = (pos.x - cx) / (cx.coerceAtLeast(1f))
-                            val dy = (pos.y - cy) / (cy.coerceAtLeast(1f))
-                            val dead = 0.22f
-                            applyDirs(u = dy < -dead, d = dy > dead, l = dx < -dead, r = dx > dead)
-                        }
-
-                        updateFromPos(down.position)
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                if (change == null || !change.pressed) {
-                                    change?.consume()
-                                    break
-                                }
-                                change.consume()
-                                updateFromPos(change.position)
+                if (!isEditMode) {
+                    Modifier.pointerInput(hapticsEnabled) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = true)
+                            val pid = down.id
+                            fun calcDirs(pos: Offset): Set<XKeycode> {
+                                val cx = this.size.width / 2f
+                                val cy = this.size.height / 2f
+                                val dx = pos.x - cx
+                                val dy = pos.y - cy
+                                val dead = this.size.width * 0.11f
+                                val out = mutableSetOf<XKeycode>()
+                                if (dy < -dead) out.add(XKeycode.KEY_UP)
+                                if (dy > dead) out.add(XKeycode.KEY_DOWN)
+                                if (dx < -dead) out.add(XKeycode.KEY_LEFT)
+                                if (dx > dead) out.add(XKeycode.KEY_RIGHT)
+                                return out
                             }
-                        } finally {
-                            applyDirs(false, false, false, false)
+                            updateDirs(calcDirs(down.position))
+                            down.consume()
+                            try {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == pid } ?: break
+                                    if (!ch.pressed) {
+                                        ch.consume()
+                                        break
+                                    }
+                                    updateDirs(calcDirs(ch.position))
+                                    ch.consume()
+                                }
+                            } finally {
+                                updateDirs(emptySet())
+                            }
                         }
                     }
-                }
+                } else Modifier
             )
     ) {
-        Box(modifier = Modifier.align(Alignment.Center).size(armThick).background(PadSurface))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .size(width = armThick, height = armLen)
-                .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
-                .background(if (upPressed) PadPressed else PadSurface)
-                .border(1.2.dp, if (upPressed) Color.White else bColor, RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
-        ) { Text("▲", color = PadText, fontSize = 13.sp) }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .size(width = armThick, height = armLen)
-                .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
-                .background(if (downPressed) PadPressed else PadSurface)
-                .border(1.2.dp, if (downPressed) Color.White else bColor, RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
-        ) { Text("▼", color = PadText, fontSize = 13.sp) }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .size(width = armLen, height = armThick)
-                .clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
-                .background(if (leftPressed) PadPressed else PadSurface)
-                .border(1.2.dp, if (leftPressed) Color.White else bColor, RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
-        ) { Text("◀", color = PadText, fontSize = 13.sp) }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(width = armLen, height = armThick)
-                .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
-                .background(if (rightPressed) PadPressed else PadSurface)
-                .border(1.2.dp, if (rightPressed) Color.White else bColor, RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
-        ) { Text("▶", color = PadText, fontSize = 13.sp) }
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w / 2f
+            val cy = h / 2f
+
+            // Draw 4 separate PlayStation-style pointed frosted glass petals
+            val dirs = listOf(
+                0f to XKeycode.KEY_UP,
+                90f to XKeycode.KEY_RIGHT,
+                180f to XKeycode.KEY_DOWN,
+                270f to XKeycode.KEY_LEFT
+            )
+
+            dirs.forEach { (angle, keycode) ->
+                val isPressed = keycode in pressedDirs
+                rotate(degrees = angle, pivot = Offset(cx, cy)) {
+                    val halfW = w * 0.155f
+                    val topY = h * 0.03f
+                    val shoulderY = h * 0.28f
+                    val tipY = cy - h * 0.075f
+                    val r = halfW * 0.38f
+
+                    // Pointed PS-style D-pad petal path (no overlapping center box)
+                    val petal = Path().apply {
+                        moveTo(cx - halfW + r, topY)
+                        lineTo(cx + halfW - r, topY)
+                        quadraticTo(cx + halfW, topY, cx + halfW, topY + r)
+                        lineTo(cx + halfW, shoulderY)
+                        lineTo(cx + halfW * 0.18f, tipY)
+                        quadraticTo(cx, tipY + h * 0.025f, cx - halfW * 0.18f, tipY)
+                        lineTo(cx - halfW, shoulderY)
+                        lineTo(cx - halfW, topY + r)
+                        quadraticTo(cx - halfW, topY, cx - halfW + r, topY)
+                        close()
+                    }
+
+                    // Soft frosted glass gradient fill
+                    val glassBrush = Brush.verticalGradient(
+                        colors = if (isPressed) {
+                            listOf(Color(0xCCBAE6FD), Color(0x8838BDF8))
+                        } else {
+                            listOf(Color(0x66F0F9FF), Color(0x2E93C5FD))
+                        },
+                        startY = topY,
+                        endY = tipY
+                    )
+                    drawPath(path = petal, brush = glassBrush)
+
+                    // Subtle soft glass edge sheen (no harsh outline)
+                    drawPath(
+                        path = petal,
+                        color = if (isSelected) PadSelectedBorder else Color(0x66E0F2FE),
+                        style = Stroke(width = if (isSelected) 3f else 1.4f, join = StrokeJoin.Round)
+                    )
+
+                    // Clean inner triangle arrow
+                    val arrowTopY = topY + h * 0.075f
+                    val arrowBotY = topY + h * 0.175f
+                    val arrowHalfW = halfW * 0.48f
+                    val arrow = Path().apply {
+                        moveTo(cx, arrowTopY)
+                        lineTo(cx + arrowHalfW, arrowBotY)
+                        lineTo(cx - arrowHalfW, arrowBotY)
+                        close()
+                    }
+                    drawPath(
+                        path = arrow,
+                        color = if (isPressed) Color.White else Color(0xCCE0F2FE)
+                    )
+                }
+            }
+        }
     }
 }
 
