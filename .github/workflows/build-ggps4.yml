@@ -247,6 +247,7 @@ jobs:
         with:
           path: android/BachataS4/app/src/main/assets/shadps4
           key: shadps4-x64-zbin-v2-${{ hashFiles('src/**', 'CMakeLists.txt', 'runtime/patches/**') }}
+          save-always: true
 
       - name: Build Updated x86_64 shadPS4 (FIOS2 LLE + Async HLE)
         if: steps.cache-shadps4.outputs.cache-hit != 'true'
