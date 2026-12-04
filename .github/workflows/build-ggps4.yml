@@ -249,11 +249,30 @@ jobs:
           key: shadps4-x64-zbin-v2-${{ hashFiles('src/**', 'CMakeLists.txt', 'runtime/patches/**') }}
           save-always: true
 
+      - name: Restore ccache (shadPS4 objects)
+        if: steps.cache-shadps4.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-shadps4-${{ github.sha }}
+          restore-keys: |
+            ccache-shadps4-
+          save-always: true
+
+      - name: Configure ccache
+        if: steps.cache-shadps4.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.ccache"
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPRESS=1" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+
       - name: Build Updated x86_64 shadPS4 (FIOS2 LLE + Async HLE)
         if: steps.cache-shadps4.outputs.cache-hit != 'true'
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true update -qq
-          sudo apt-get -o Acquire::ForceIPv4=true install -y -qq             clang lld pkg-config nasm yasm             libx11-dev libxext-dev libxkbcommon-dev libudev-dev uuid-dev             libasound2-dev libpulse-dev libdbus-1-dev libdrm-dev libgbm-dev             libgl-dev libusb-1.0-0-dev zlib1g-dev
+          sudo apt-get -o Acquire::ForceIPv4=true install -y -qq             ccache clang lld pkg-config nasm yasm             libx11-dev libxext-dev libxkbcommon-dev libudev-dev uuid-dev             libasound2-dev libpulse-dev libdbus-1-dev libdrm-dev libgbm-dev             libgl-dev libusb-1.0-0-dev zlib1g-dev
           sudo apt-get -o Acquire::ForceIPv4=true install -y -qq g++-14 libstdc++-14-dev || true
 
           if [ -f runtime/patches/sdl3-embedded-x11.patch ]; then
@@ -263,9 +282,10 @@ jobs:
           fi
 
           git submodule update --init --recursive --depth 1
-          cmake -S . -B /tmp/build-shadps4-x64 -G Ninja             -DCMAKE_BUILD_TYPE=Release             -DCMAKE_C_COMPILER=clang             -DCMAKE_CXX_COMPILER=clang++             -DCMAKE_CXX_SCAN_FOR_MODULES=OFF             -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld"             -DENABLE_BACHATA_RUNTIME=ON             -DENABLE_SYSTEM_LIBRARIES=OFF             -DENABLE_USERFAULTFD=OFF             -DENABLE_DISCORD_RPC=OFF             -DENABLE_UPDATER=OFF             -DENABLE_TESTS=OFF             -DSDL_X11_XCURSOR=OFF             -DSDL_X11_XDBE=OFF             -DSDL_X11_XINPUT=OFF             -DSDL_X11_XFIXES=OFF             -DSDL_X11_XRANDR=OFF             -DSDL_X11_XSCRNSAVER=OFF             -DSDL_X11_XSHAPE=OFF             -DSDL_X11_XSYNC=OFF             -DSDL_X11_XTEST=OFF             -DSDL_WAYLAND=OFF
+          cmake -S . -B /tmp/build-shadps4-x64 -G Ninja             -DCMAKE_BUILD_TYPE=Release             -DCMAKE_C_COMPILER=clang             -DCMAKE_CXX_COMPILER=clang++             -DCMAKE_CXX_SCAN_FOR_MODULES=OFF             -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld"             -DENABLE_BACHATA_RUNTIME=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             -DENABLE_SYSTEM_LIBRARIES=OFF             -DENABLE_USERFAULTFD=OFF             -DENABLE_DISCORD_RPC=OFF             -DENABLE_UPDATER=OFF             -DENABLE_TESTS=OFF             -DSDL_X11_XCURSOR=OFF             -DSDL_X11_XDBE=OFF             -DSDL_X11_XINPUT=OFF             -DSDL_X11_XFIXES=OFF             -DSDL_X11_XRANDR=OFF             -DSDL_X11_XSCRNSAVER=OFF             -DSDL_X11_XSHAPE=OFF             -DSDL_X11_XSYNC=OFF             -DSDL_X11_XTEST=OFF             -DSDL_WAYLAND=OFF
 
           cmake --build /tmp/build-shadps4-x64 --target shadps4 -j "$(nproc)"
+          ccache -s || true
           test -x /tmp/build-shadps4-x64/shadps4
           grep -aq "Loading libSceFios2" /tmp/build-shadps4-x64/shadps4
           strip --strip-unneeded /tmp/build-shadps4-x64/shadps4

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -38,6 +40,15 @@ public:
     }
 
     void Output(void* source) override {
+        if (!transport && sample_rate != 0) {
+            static std::atomic<std::uint32_t> silent_calls{0};
+            if (silent_calls.fetch_add(1) % 500 == 0) {
+                LOG_INFO(Lib_AudioOut, "Bachata audio has no transport; pacing silent output");
+            }
+            std::this_thread::sleep_for(
+                std::chrono::microseconds(1000000ULL * buffer_frames / sample_rate));
+            return;
+        }
         if (!transport || source == nullptr) {
             return;
         }
