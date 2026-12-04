@@ -300,6 +300,14 @@ jobs:
           restore-keys: |
             gradle-v1-
 
+      - name: Patch bachata-xserver XClient sequenceNumber
+        run: |
+          XCLIENT=externals/bachata-xserver/java/org/bachatas4/xserver/xserver/XClient.java
+          sed -i 's/private short sequenceNumber = 0;/private volatile short sequenceNumber = 0;/' "$XCLIENT"
+          sed -i 's/public void generateSequenceNumber() {/public synchronized void generateSequenceNumber() {/' "$XCLIENT"
+          sed -i 's/public short getSequenceNumber() {/public synchronized short getSequenceNumber() {/' "$XCLIENT"
+          grep -n 'sequenceNumber' "$XCLIENT"
+
       - name: Generate Gradle Wrapper & Build GGPS4 APK
         working-directory: android/BachataS4
         run: |
