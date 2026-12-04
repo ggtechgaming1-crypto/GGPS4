@@ -181,7 +181,6 @@ fun Ggps4Screen() {
 
     // Settings, Patches & Controller States
     var targetFps by remember { mutableStateOf(prefs.getString("target_fps", "60 FPS") ?: "60 FPS") }
-    var swapRB by remember { mutableStateOf(prefs.getBoolean("swap_rb", false)) }
     var fullscreenStretch by remember { mutableStateOf(prefs.getBoolean("fullscreen_stretch", false)) }
     var onScreenControls by remember { mutableStateOf(prefs.getBoolean("on_screen_controls", true)) }
     var ctrlOpacity by remember { mutableStateOf(prefs.getFloat("ctrl_opacity", 0.78f)) }
@@ -1184,15 +1183,6 @@ fun Ggps4Screen() {
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    CrimsonToggleCard(
-                        title = "Swap Red and Blue (R/B)",
-                        subtitle = "Enable if game colors appear inverted on your Vulkan driver",
-                        checked = swapRB,
-                        onCheckedChange = {
-                            swapRB = it
-                            prefs.edit().putBoolean("swap_rb", it).apply()
-                        }
-                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
                     SectionLabel("MODS & CHEATS (CUSA01715)")
