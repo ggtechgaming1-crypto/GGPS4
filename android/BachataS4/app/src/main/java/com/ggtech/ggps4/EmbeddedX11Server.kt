@@ -9,7 +9,6 @@ import org.bachatas4.xserver.xserver.XClientConnectionHandler
 import org.bachatas4.xserver.xserver.XClientRequestHandler
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
 import org.bachatas4.xserver.xserver.XKeycode
 import org.bachatas4.xserver.xserver.Window
 import org.bachatas4.xserver.xserver.WindowManager
@@ -185,7 +184,7 @@ class EmbeddedX11Server(
     }
 
     private val udpSocket: DatagramSocket by lazy { DatagramSocket() }
-    private val loopbackAddr: InetAddress by lazy { InetAddress.getByName("127.0.0.1") }
+    private val loopbackAddr: java.net.InetAddress by lazy { java.net.InetAddress.getByName("127.0.0.1") }
 
     private fun mapKeycodeToOrbisMask(keycode: XKeycode): Int = when (keycode) {
         XKeycode.KEY_X -> 0x2        // L3
