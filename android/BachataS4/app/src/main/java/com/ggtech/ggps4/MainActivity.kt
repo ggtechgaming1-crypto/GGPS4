@@ -843,160 +843,7 @@ fun Ggps4Screen() {
                     )
                 }
             }
-        }
-
-    // ==================== LEFT 3-LINE SIDEBAR DRAWER ====================
-    if (showSidebar) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xAA000000))
-                .clickable { showSidebar = false }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(305.dp)
-                    .background(Color(0xFF0B1628))
-                    .border(1.dp, Color(0x777DD3FC), RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp))
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .clickable(enabled = false) {}
-                    .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("GGPS4 Controls & Drivers", color = Color(0xFF7DD3FC), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "✕",
-                        color = Color(0xFFBAE6FD),
-                        fontSize = 16.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showSidebar = false }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-
-                // Video & Resolution
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF10203A), RoundedCornerShape(14.dp))
-                        .border(1.dp, Color(0x667DD3FC), RoundedCornerShape(14.dp))
-                        .padding(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("⛶  Video & Resolution", color = Color(0xFF7DD3FC), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text("${selectedRes.label}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    RuntimeEngine.resolutionOptions.chunked(3).forEachIndexed { rowIdx, rowOpts ->
-                        if (rowIdx > 0) Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            rowOpts.forEach { opt ->
-                                val isSel = selectedRes.label == opt.label
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(if (isSel) Color(0xFF38BDF8) else Color(0xFF142844))
-                                        .border(1.dp, if (isSel) Color(0xFFE0F2FE) else Color(0x557DD3FC), RoundedCornerShape(9.dp))
-                                        .clickable {
-                                            selectedRes = opt
-                                            RuntimeEngine.saveResolution(context, opt)
-                                        }
-                                        .padding(vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = opt.label,
-                                        color = if (isSel) Color(0xFF082F49) else Color(0xFFBAE6FD),
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Driver & Graphics
-                CrimsonActionRow(
-                    icon = "◈",
-                    title = "Vulkan Driver • $activeDriverLabel",
-                    subtitle = "Tap to toggle Built-in System Vulkan vs Custom Turnip",
-                    onClick = {
-                        val nextMode = if (driverMode == "turnip") "system" else "turnip"
-                        RuntimeEngine.setDriverMode(context, nextMode)
-                        driverMode = nextMode
-                    }
-                )
-                CrimsonActionRow(
-                    icon = "⚙",
-                    title = "Import Turnip Driver ZIP",
-                    subtitle = "Current Turnip: $turnipName",
-                    onClick = {
-                        showSidebar = false
-                        turnipPicker.launch("application/zip")
-                    }
-                )
-
-                // Folders
-                CrimsonActionRow(
-                    icon = "📁",
-                    title = "Select Game Folder",
-                    subtitle = gamesDirPath,
-                    onClick = {
-                        showSidebar = false
-                        showGameFolderDialog = true
-                    }
-                )
-                CrimsonActionRow(
-                    icon = "🧩",
-                    title = "Select Patch Folder",
-                    subtitle = if (patchDirPath.isNotBlank()) patchDirPath else "Auto-detect (-patch / -UPDATE)",
-                    onClick = {
-                        showSidebar = false
-                        showPatchFolderDialog = true
-                    }
-                )
-
-                // Inbuilt Runtime status
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF10203A))
-                        .border(1.dp, Color(0x667DD3FC), RoundedCornerShape(12.dp))
-                        .padding(12.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("⚡ Inbuilt Runtime Engine", color = Color(0xFF7DD3FC), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = if (runtimeInstalled) "shadPS4 + Box64 Built-in & Ready (Auto)" else "Auto-extracting built-in runtime...",
-                            color = Color(0xFFBAE6FD),
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            }
-        }
-    }
-    } // End outer Box
-,
+        },
         bottomBar = {
             Row(
                 modifier = Modifier
@@ -1688,6 +1535,159 @@ fun Ggps4Screen() {
             }
         }
     }
+
+    // ==================== LEFT 3-LINE SIDEBAR DRAWER ====================
+    if (showSidebar) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xAA000000))
+                .clickable { showSidebar = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(305.dp)
+                    .background(Color(0xFF0B1628))
+                    .border(1.dp, Color(0x777DD3FC), RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .clickable(enabled = false) {}
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("GGPS4 Controls & Drivers", color = Color(0xFF7DD3FC), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "✕",
+                        color = Color(0xFFBAE6FD),
+                        fontSize = 16.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showSidebar = false }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                // Video & Resolution
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF10203A), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0x667DD3FC), RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("⛶  Video & Resolution", color = Color(0xFF7DD3FC), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("${selectedRes.label}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    RuntimeEngine.resolutionOptions.chunked(3).forEachIndexed { rowIdx, rowOpts ->
+                        if (rowIdx > 0) Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowOpts.forEach { opt ->
+                                val isSel = selectedRes.label == opt.label
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (isSel) Color(0xFF38BDF8) else Color(0xFF142844))
+                                        .border(1.dp, if (isSel) Color(0xFFE0F2FE) else Color(0x557DD3FC), RoundedCornerShape(9.dp))
+                                        .clickable {
+                                            selectedRes = opt
+                                            RuntimeEngine.saveResolution(context, opt)
+                                        }
+                                        .padding(vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = opt.label,
+                                        color = if (isSel) Color(0xFF082F49) else Color(0xFFBAE6FD),
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Driver & Graphics
+                CrimsonActionRow(
+                    icon = "◈",
+                    title = "Vulkan Driver • $activeDriverLabel",
+                    subtitle = "Tap to toggle Built-in System Vulkan vs Custom Turnip",
+                    onClick = {
+                        val nextMode = if (driverMode == "turnip") "system" else "turnip"
+                        RuntimeEngine.setDriverMode(context, nextMode)
+                        driverMode = nextMode
+                    }
+                )
+                CrimsonActionRow(
+                    icon = "⚙",
+                    title = "Import Turnip Driver ZIP",
+                    subtitle = "Current Turnip: $turnipName",
+                    onClick = {
+                        showSidebar = false
+                        turnipPicker.launch("application/zip")
+                    }
+                )
+
+                // Folders
+                CrimsonActionRow(
+                    icon = "📁",
+                    title = "Select Game Folder",
+                    subtitle = gamesDirPath,
+                    onClick = {
+                        showSidebar = false
+                        showGameFolderDialog = true
+                    }
+                )
+                CrimsonActionRow(
+                    icon = "🧩",
+                    title = "Select Patch Folder",
+                    subtitle = if (patchDirPath.isNotBlank()) patchDirPath else "Auto-detect (-patch / -UPDATE)",
+                    onClick = {
+                        showSidebar = false
+                        showPatchFolderDialog = true
+                    }
+                )
+
+                // Inbuilt Runtime status
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF10203A))
+                        .border(1.dp, Color(0x667DD3FC), RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("⚡ Inbuilt Runtime Engine", color = Color(0xFF7DD3FC), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (runtimeInstalled) "shadPS4 + Box64 Built-in & Ready (Auto)" else "Auto-extracting built-in runtime...",
+                            color = Color(0xFFBAE6FD),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+    } // End outer Box
+
 
     // ==================== SELECT GAME FOLDER DIALOG ====================
     if (showGameFolderDialog) {
