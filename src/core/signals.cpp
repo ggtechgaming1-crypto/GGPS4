@@ -1,3 +1,6 @@
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -129,6 +132,16 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
             if (::Core::Fex::BachataQueryGuestRipSyscall(&guest_rip, &guest_rax)) {
                 LOG_CRITICAL(Debug, "FEX guest state at fault: rip={:#x} rax={:#x}", guest_rip,
                              guest_rax);
+            }
+#endif
+#ifndef _WIN32
+            Dl_info dli{};
+            if (dladdr(code_address, &dli)) {
+                const auto offset = reinterpret_cast<uintptr_t>(code_address) -
+                                    reinterpret_cast<uintptr_t>(dli.dli_fbase);
+                LOG_CRITICAL(Debug, "Fault module: {} + {:#x} (symbol: {})",
+                             dli.dli_fname ? dli.dli_fname : "unknown", offset,
+                             dli.dli_sname ? dli.dli_sname : "unknown");
             }
 #endif
             UNREACHABLE_MSG("Unhandled access violation at code address {}: {} address {}",
