@@ -389,7 +389,8 @@ std::pair<Buffer*, u32> BufferCache::ObtainBuffer(VAddr device_addr, u32 size, b
                                                   bool is_texel_buffer, BufferId buffer_id) {
     // Guest VA 0 is a host nullptr. StreamBuffer::Copy memcpy's the address
     // directly; Driveclub 3D entry did that and SIGSEGV'd (Android exit 133).
-    if (!AmdGpu::GpuBufferCopySourceUsable(device_addr, size)) {
+    if (!AmdGpu::GpuBufferCopySourceUsable(device_addr, size) ||
+        !memory->IsValidMapping(device_addr, size)) {
         LOG_ERROR(Render_Vulkan, "ObtainBuffer rejected addr={:#x} size={}", device_addr, size);
         return {&slot_buffers[NULL_BUFFER_ID], 0};
     }

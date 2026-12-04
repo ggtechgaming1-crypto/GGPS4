@@ -45,7 +45,9 @@ inline bool Pm4GuestPointerUsable(const void* addr) {
 }
 
 inline bool GpuBufferCopySourceUsable(u64 device_addr, u32 size) {
-    return device_addr != 0 && size != 0;
+    constexpr u64 MaxGpuAddr = 1ULL << 40;
+    return device_addr != 0 && size != 0 && device_addr < MaxGpuAddr &&
+           device_addr + size <= MaxGpuAddr;
 }
 
 } // namespace AmdGpu
