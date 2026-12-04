@@ -19,6 +19,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 class EmbeddedX11Server(
     private val width: Int,
@@ -38,6 +39,7 @@ class EmbeddedX11Server(
     private var running = false
 
     private val activeClosables = CopyOnWriteArrayList<Closeable>()
+    private val inputExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "GGPS4-X11-Input").apply { isDaemon = true } }
 
     fun start(): String {
         stop()
@@ -167,36 +169,41 @@ class EmbeddedX11Server(
         return null
     }
 
-    private fun ensureGameWindowFocused(server: XServer) {
-        try {
-            val wm = server.windowManager ?: return
-            val focused = wm.focusedWindow
-            if (focused != null && focused != wm.rootWindow && focused.hasEventListenerFor(Event.KEY_PRESS)) {
-                return
-            }
-            val candidate = findKeyWindow(wm.rootWindow, wm.rootWindow)
-            if (candidate != null) {
-                wm.setFocus(candidate, WindowManager.FocusRevertTo.POINTER_ROOT)
-            }
-        } catch (_: Throwable) {
+    private fun ensureGameWindowFocusedLocked(server: XServer) {
+        val wm = server.windowManager ?: return
+        val focused = wm.focusedWindow
+        if (focused != null && focused != wm.rootWindow && focused.hasEventListenerFor(Event.KEY_PRESS)) {
+            return
+        }
+        val candidate = findKeyWindow(wm.rootWindow, wm.rootWindow)
+        if (candidate != null) {
+            wm.setFocus(candidate, WindowManager.FocusRevertTo.POINTER_ROOT)
         }
     }
 
     fun injectKeyPress(keycode: XKeycode) {
-        try {
-            val srv = xServer ?: return
-            ensureGameWindowFocused(srv)
-            srv.injectKeyPress(keycode)
-        } catch (_: Throwable) {
+        val srv = xServer ?: return
+        inputExecutor.execute {
+            try {
+                srv.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.INPUT_DEVICE).use {
+                    ensureGameWindowFocusedLocked(srv)
+                    srv.keyboard.setKeyPress(keycode.id, 0)
+                }
+            } catch (_: Throwable) {
+            }
         }
     }
 
     fun injectKeyRelease(keycode: XKeycode) {
-        try {
-            val srv = xServer ?: return
-            ensureGameWindowFocused(srv)
-            srv.injectKeyRelease(keycode)
-        } catch (_: Throwable) {
+        val srv = xServer ?: return
+        inputExecutor.execute {
+            try {
+                srv.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.INPUT_DEVICE).use {
+                    ensureGameWindowFocusedLocked(srv)
+                    srv.keyboard.setKeyRelease(keycode.id)
+                }
+            } catch (_: Throwable) {
+            }
         }
     }
 
