@@ -62,9 +62,9 @@ data class ComboButtonSpec(
     val scale: Float = 1.0f
 )
 
-private val PadSurface = Color(0xCC1B0A0D)
-private val PadPressed = Color(0xE6D92332)
-private val PadBorder = Color(0xB8E6B87D)
+private val PadSurface = Color(0xA60B1120)
+private val PadPressed = Color(0xD900D4FF)
+private val PadBorder = Color(0x9938BDF8)
 private val PadSelectedBorder = Color(0xFF4ADE80)
 private val PadText = Color(0xFFF8FAFC)
 private val PsTriangleColor = Color(0xFF00FF88)
@@ -325,6 +325,32 @@ fun BachataOnScreenController(
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         // TOP-LEFT: L2, L1
+        // DUAL DYNAMIC FLOATING ANALOGS (Left half = L Stick, Right half = R Stick; visible only on touch)
+        if (config.showAnalogSticks && !isEditMode) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                DynamicFloatingAnalogZone(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    upKey = XKeycode.KEY_W,
+                    downKey = XKeycode.KEY_S,
+                    leftKey = XKeycode.KEY_A,
+                    rightKey = XKeycode.KEY_D,
+                    accentColor = Color(0xFF38BDF8),
+                    hapticsEnabled = config.hapticsEnabled,
+                    onKey = ::dispatchKey
+                )
+                DynamicFloatingAnalogZone(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    upKey = XKeycode.KEY_I,
+                    downKey = XKeycode.KEY_K,
+                    leftKey = XKeycode.KEY_J,
+                    rightKey = XKeycode.KEY_L,
+                    accentColor = Color(0xFF00F0FF),
+                    hapticsEnabled = config.hapticsEnabled,
+                    onKey = ::dispatchKey
+                )
+            }
+        }
+
         EditableSlot("L2", Alignment.TopStart, PaddingValues(top = 6.dp)) { s, sel ->
             Ds4PillButton("L2", (66f * s).dp, (32f * s).dp, listOf(XKeycode.KEY_E), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
         }
@@ -357,21 +383,17 @@ fun BachataOnScreenController(
         }
         if (config.showAnalogSticks) {
             EditableSlot("L3", Alignment.BottomStart, PaddingValues(bottom = 114.dp, start = 172.dp)) { s, sel ->
-                Ds4CircleButton("L3", (34f * s).dp, Color(0xFFE6B87D), 11f, listOf(XKeycode.KEY_X), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+                Ds4CircleButton("L3", (34f * s).dp, Color(0xFF38BDF8), 11f, listOf(XKeycode.KEY_X), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
             }
-            EditableSlot("L_STICK", Alignment.BottomStart, PaddingValues(bottom = 6.dp, start = 140.dp)) { s, sel ->
-                VirtualAnalogStick("L", (102f * s).dp, XKeycode.KEY_W, XKeycode.KEY_S, XKeycode.KEY_A, XKeycode.KEY_D, config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
-            }
+
         }
 
         // BOTTOM-RIGHT: RIGHT ANALOG + R3 + INDIVIDUAL FACE BUTTONS
         if (config.showAnalogSticks) {
             EditableSlot("R3", Alignment.BottomEnd, PaddingValues(bottom = 114.dp, end = 184.dp)) { s, sel ->
-                Ds4CircleButton("R3", (34f * s).dp, Color(0xFFE6B87D), 11f, listOf(XKeycode.KEY_M), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
+                Ds4CircleButton("R3", (34f * s).dp, Color(0xFF38BDF8), 11f, listOf(XKeycode.KEY_M), config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
             }
-            EditableSlot("R_STICK", Alignment.BottomEnd, PaddingValues(bottom = 6.dp, end = 152.dp)) { s, sel ->
-                VirtualAnalogStick("R", (102f * s).dp, XKeycode.KEY_I, XKeycode.KEY_K, XKeycode.KEY_J, XKeycode.KEY_L, config.hapticsEnabled, isEditMode, sel, ::dispatchKey)
-            }
+
         }
 
         EditableSlot("TRIANGLE", Alignment.BottomEnd, PaddingValues(bottom = 98.dp, end = 50.dp)) { s, sel ->
@@ -414,7 +436,7 @@ fun BachataOnScreenController(
                     .widthIn(max = 360.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xEE18080B))
-                    .border(1.5.dp, Color(0xFFE6B87D), RoundedCornerShape(14.dp))
+                    .border(1.5.dp, Color(0xFF38BDF8), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -425,7 +447,7 @@ fun BachataOnScreenController(
                 ) {
                     Text(
                         text = if (selectedId != null) "Selected: $selectedId" else "Drag any button • Tap to resize",
-                        color = Color(0xFFE6B87D),
+                        color = Color(0xFF38BDF8),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -457,9 +479,9 @@ fun BachataOnScreenController(
                             onValueChange = { setSelectedScale(selectedId!!, it) },
                             valueRange = 0.6f..1.8f,
                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                            colors = SliderDefaults.colors(thumbColor = Color(0xFFE6B87D), activeTrackColor = Color(0xFFD92332))
+                            colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFFD92332))
                         )
-                        Text("${(curScale * 100).roundToInt()}%", color = Color(0xFFE6B87D), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("${(curScale * 100).roundToInt()}%", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -524,7 +546,7 @@ fun BachataOnScreenController(
         AlertDialog(
             onDismissRequest = { showAddComboDialog = false },
             containerColor = Color(0xFF1E0B0E),
-            title = { Text("Add Extra Multi-Key Button", color = Color(0xFFE6B87D), fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("Add Extra Multi-Key Button", color = Color(0xFF38BDF8), fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -624,7 +646,7 @@ private fun Ds4PillButton(
     val borderColor = when {
         isSelected -> PadSelectedBorder
         pressed -> Color.White
-        isComboStyle -> Color(0xFFE6B87D)
+        isComboStyle -> Color(0xFF38BDF8)
         else -> PadBorder
     }
 
@@ -928,6 +950,125 @@ private fun VirtualAnalogStick(
         }
         if (!isActive) {
             Text(label, color = PadText.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+
+@Composable
+private fun DynamicFloatingAnalogZone(
+    modifier: Modifier,
+    upKey: XKeycode,
+    downKey: XKeycode,
+    leftKey: XKeycode,
+    rightKey: XKeycode,
+    accentColor: Color,
+    hapticsEnabled: Boolean,
+    onKey: (XKeycode, Boolean) -> Unit
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val baseRadiusPx = with(density) { 54.dp.toPx() }
+    val knobRadiusPx = with(density) { 22.dp.toPx() }
+    val deadzonePx = baseRadiusPx * 0.24f
+
+    var origin by remember { mutableStateOf<Offset?>(null) }
+    var knobOffset by remember { mutableStateOf(Offset.Zero) }
+
+    val activeKeys = remember { mutableSetOf<XKeycode>() }
+    fun updateDirections(dx: Float, dy: Float) {
+        val desired = mutableSetOf<XKeycode>()
+        if (dy < -deadzonePx) desired.add(upKey)
+        if (dy > deadzonePx) desired.add(downKey)
+        if (dx < -deadzonePx) desired.add(leftKey)
+        if (dx > deadzonePx) desired.add(rightKey)
+        for (k in activeKeys.toList()) {
+            if (k !in desired) {
+                onKey(k, false)
+                activeKeys.remove(k)
+            }
+        }
+        for (k in desired) {
+            if (k !in activeKeys) {
+                onKey(k, true)
+                activeKeys.add(k)
+            }
+        }
+    }
+
+    fun releaseAll() {
+        for (k in activeKeys.toList()) {
+            onKey(k, false)
+        }
+        activeKeys.clear()
+        origin = null
+        knobOffset = Offset.Zero
+    }
+
+    Box(
+        modifier = modifier.pointerInput(upKey, downKey, leftKey, rightKey, hapticsEnabled) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = true)
+                val startPos = down.position
+                val pointerId = down.id
+                origin = startPos
+                knobOffset = Offset.Zero
+                if (hapticsEnabled) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        val raw = change.position - startPos
+                        val dist = hypot(raw.x, raw.y)
+                        val clamped = if (dist > baseRadiusPx && dist > 0f) {
+                            Offset(raw.x / dist * baseRadiusPx, raw.y / dist * baseRadiusPx)
+                        } else {
+                            raw
+                        }
+                        knobOffset = clamped
+                        updateDirections(clamped.x, clamped.y)
+                        change.consume()
+                    }
+                } finally {
+                    releaseAll()
+                }
+            }
+        }
+    ) {
+        val center = origin
+        if (center != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Outer translucent cyber-glass base
+                drawCircle(
+                    color = Color(0x550B1120),
+                    radius = baseRadiusPx,
+                    center = center
+                )
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.72f),
+                    radius = baseRadiusPx,
+                    center = center,
+                    style = Stroke(width = 3f)
+                )
+                // Inner glowing thumb knob
+                val knobCenter = center + knobOffset
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.38f),
+                    radius = knobRadiusPx * 1.25f,
+                    center = knobCenter
+                )
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.88f),
+                    radius = knobRadiusPx,
+                    center = knobCenter
+                )
+            }
         }
     }
 }
