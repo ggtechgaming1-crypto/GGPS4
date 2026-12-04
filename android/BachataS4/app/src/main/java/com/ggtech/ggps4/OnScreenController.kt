@@ -69,7 +69,7 @@ private val PadSelectedBorder = Color(0xFF4ADE80)
 private val PadText = Color(0xFFF8FAFC)
 private val PsTriangleColor = Color(0xFF4ADE80)
 private val PsCircleColor = Color(0xFFF87171)
-private val PsCrossColor = Color(0xFF60A5FA)
+private val PsCrossColor = NeonBlue
 private val PsSquareColor = Color(0xFFF472B6)
 
 private val ComboKeyCatalog: List<Pair<String, XKeycode>> = listOf(
@@ -91,6 +91,15 @@ private val ComboKeyCatalog: List<Pair<String, XKeycode>> = listOf(
     "TOUCHPAD" to XKeycode.KEY_SPACE,
     "SHARE" to XKeycode.KEY_F12
 )
+
+
+// GGPAD Neon Glow Palette
+private val NeonCyan = Color(0xFF00F0FF)
+private val NeonBlue = NeonCyan
+private val NeonPurple = Color(0xFFC084FC)
+private val NeonGreen = NeonGreen
+private val NeonRed = Color(0xFFFF4D6D)
+private val NeonDarkGlass = Color(0x6607111F)
 
 private val ComboKeyMap: Map<String, XKeycode> = ComboKeyCatalog.toMap()
 
