@@ -409,6 +409,33 @@ object RuntimeEngine {
         val installedTurnip = getInstalledTurnipDriver(context)
         val turnipDriver = if (getDriverMode(context) == "turnip") installedTurnip else null
 
+        if (!File(runtimeRoot, "host/libuuid.so.1").exists()) {
+            try {
+                onLog("[GGPS4] Extracting bundled BachataS4 ARM64+FEX runtime...")
+                context.assets.open("runtime/runtime.zip").use { raw ->
+                    java.util.zip.ZipInputStream(java.io.BufferedInputStream(raw)).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            val outFile = File(runtimeRoot, entry.name)
+                            if (entry.isDirectory) {
+                                outFile.mkdirs()
+                            } else {
+                                outFile.parentFile?.mkdirs()
+                                FileOutputStream(outFile).use { fos -> zis.copyTo(fos, 65536) }
+                                if (entry.name.startsWith("bin/") || entry.name.startsWith("host/")) {
+                                    outFile.setExecutable(true, false)
+                                }
+                            }
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+                }
+                onLog("[GGPS4] Bundled runtime extracted.")
+            } catch (e: Exception) {
+                onLog("[GGPS4] Bundled runtime extract error: ${e.message}")
+            }
+        }
         val shadps4Bin = File(runtimeRoot, "bin/shadps4")
         val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
         val hostLoader = File(nativeLibDir, "libbachata_host_loader.so")
@@ -447,7 +474,7 @@ object RuntimeEngine {
         vortekServer = renderer
         renderer.start()
 
-        val hostLibDir = File(runtimeRoot, "host").absolutePath
+        val hostLibDir = "${File(runtimeRoot, "host").absolutePath}:${File(runtimeRoot, "host/lib").absolutePath}"
         val x64LibDirs = listOf(
             File(runtimeRoot, "lib/x86_64-linux-gnu").absolutePath,
             File(runtimeRoot, "lib64").absolutePath
@@ -502,7 +529,7 @@ object RuntimeEngine {
                     }
                 }
                 onLog("[GGPS4] Staged LLE sys_modules: " + if (stagedMods.isEmpty()) "none" else stagedMods.joinToString(", "))
-                onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Box64 + Vortek...")
+                onLog("[GGPS4] Booting ${game.title} (${game.titleId}) via Native ARM64 + FEX + Vortek...")
                 val pb = ProcessBuilder(cmd)
                     .directory(runtimeRoot)
                     .redirectErrorStream(true)

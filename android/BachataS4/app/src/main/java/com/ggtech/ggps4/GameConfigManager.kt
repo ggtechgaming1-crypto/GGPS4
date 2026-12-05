@@ -173,9 +173,38 @@ object GameConfigManager {
     private fun getTurnipPoolDir(context: Context): File =
         File(RuntimeEngine.getRuntimeDir(context), "turnip_pool").apply { mkdirs() }
 
+    private fun ensureBundledDriversExtracted(context: Context, pool: File) {
+        try {
+            val driverZips = context.assets.list("drivers")?.filter { it.endsWith(".zip") } ?: return
+            for (zipName in driverZips) {
+                val cleanName = zipName.removeSuffix(".zip")
+                val dir = File(pool, "bundled_$cleanName")
+                val hasSo = dir.listFiles()?.any { it.name.endsWith(".so") && it.length() > 1024 } == true
+                if (hasSo) continue
+                dir.mkdirs()
+                context.assets.open("drivers/$zipName").use { raw ->
+                    ZipInputStream(BufferedInputStream(raw)).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory && (entry.name.endsWith(".so") || entry.name.endsWith(".json"))) {
+                                val out = File(dir, File(entry.name).name)
+                                FileOutputStream(out).use { fos -> zis.copyTo(fos, 65536) }
+                                if (entry.name.endsWith(".so")) out.setExecutable(true, false)
+                            }
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+                }
+                File(dir, "name.txt").writeText(cleanName)
+            }
+        } catch (_: Exception) {}
+    }
+
     fun listTurnipDrivers(context: Context): List<TurnipDriverEntry> {
         val list = mutableListOf<TurnipDriverEntry>()
         val pool = getTurnipPoolDir(context)
+        ensureBundledDriversExtracted(context, pool)
         pool.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.lastModified() }?.forEach { dir ->
             val so = dir.listFiles()?.firstOrNull { it.name.endsWith(".so") && it.length() > 1024 }
             if (so != null) {
