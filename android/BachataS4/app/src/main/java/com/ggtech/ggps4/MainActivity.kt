@@ -97,7 +97,48 @@ private fun resolveTreeUriToPath(uri: Uri): String? {
 }
 
 class MainActivity : ComponentActivity() {
+    
+    private val pkgPickerLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri: android.net.Uri? ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            importPkgFromUri(uri)
+        }
+    }
+
+    private fun importPkgFromUri(uri: android.net.Uri) {
+        Thread {
+            try {
+                val outDir = java.io.File(android.os.Environment.getExternalStorageDirectory(), "GGPS4/pkg")
+                if (!outDir.exists()) outDir.mkdirs()
+                val rawName = contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val idxName = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idxName >= 0 && c.moveToFirst()) c.getString(idxName) else null
+                } ?: "imported_${System.currentTimeMillis()}.pkg"
+                val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val dest = java.io.File(outDir, if (safeName.endsWith(".pkg", true)) safeName else "$safeName.pkg")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+                runOnUiThread {
+                    android.widget.Toast.makeText(this, "PKG imported: ${dest.name}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    android.widget.Toast.makeText(this, "PKG import failed: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        RuntimeEngine.ensureStoragePermission(this)
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(
@@ -127,7 +168,6 @@ fun Ggps4Screen() {
     var statusText by remember {
         mutableStateOf(
             if (runtimeInstalled) "Runtime Ready"
-            else "Runtime Missing — Import runtime.zip"
         )
     }
 
@@ -258,7 +298,6 @@ fun Ggps4Screen() {
 
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            statusText = "Installing runtime.zip..."
             Thread {
                 val stream = context.contentResolver.openInputStream(uri)
                 if (stream != null) {
@@ -940,7 +979,6 @@ fun Ggps4Screen() {
                             } else {
                                 turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "None Imported"
                                 games = SfoParser.scanGames(File(gamesDirPath))
-                                statusText = if (runtimeInstalled) "Runtime Ready" else "Import runtime.zip"
                             }
                         }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -1529,6 +1567,11 @@ fun Ggps4Screen() {
                                         showFullCrashLog = false
                                     }) { Text("Save .txt", color = AccentGold) }
                                     TextButton(onClick = { showFullCrashLog = false }) { Text("Close", color = TextMuted) }
+
+            Button(onClick = { pkgPickerLauncher.launch(arrayOf("*/*")) }) {
+                Text("Import PKG")
+            }
+
                                 }
                             }
                         )

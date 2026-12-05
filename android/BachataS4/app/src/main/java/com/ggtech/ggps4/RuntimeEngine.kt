@@ -646,4 +646,27 @@ object RuntimeEngine {
         embeddedX11 = null
         vortekServer = null
     }
+
+    fun ensureStoragePermission(activity: android.app.Activity) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            if (!android.os.Environment.isExternalStorageManager()) {
+                try {
+                    val intent = android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        android.net.Uri.parse("package:${activity.packageName}")
+                    )
+                    activity.startActivity(intent)
+                } catch (_: Exception) {
+                }
+            }
+        } else {
+            val perms = arrayOf(
+                android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            )
+            if (perms.any { androidx.core.content.ContextCompat.checkSelfPermission(activity, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+                androidx.core.app.ActivityCompat.requestPermissions(activity, perms, 1001)
+            }
+        }
+    }
 }
