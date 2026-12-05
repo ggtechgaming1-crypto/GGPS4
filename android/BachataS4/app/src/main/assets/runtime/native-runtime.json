@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "abi": "android-bionic-arm64",
+  "fexRevision": "f2b679f6028ce1c38875233aecfcf5d3f8ebecec",
+  "files": [
+    {
+      "name": "libbachata_native_runtime.so",
+      "kind": "shared",
+      "size": 88582744,
+      "sha256": "55e062c496919b9e85070bc98a1ab293cc041164df5c4f3e8df01607bf825ac2"
+    },
+    {
+      "name": "libc++_shared.so",
+      "kind": "shared",
+      "size": 1423696,
+      "sha256": "8fed70ee5cf18534beebe28b525af8e422d08de3a241ccd3db7856f47048eda0"
+    }
+  ]
+}
