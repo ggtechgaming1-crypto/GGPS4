@@ -99,7 +99,7 @@ private fun resolveTreeUriToPath(uri: Uri): String? {
 class MainActivity : ComponentActivity() {
 
     
-    private lateinit var pkgPickerLauncher: androidx.activity.result.ActivityResultLauncher<Array<String>>
+    lateinit var pkgPickerLauncher: androidx.activity.result.ActivityResultLauncher<Array<String>>
 
     private fun importPkgFromUri(uri: android.net.Uri) {
         Thread {
