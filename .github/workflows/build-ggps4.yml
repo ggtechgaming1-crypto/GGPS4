@@ -38,7 +38,7 @@ jobs:
             android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a
             android/BachataS4/app/src/main/jniLibs/arm64-v8a
             android/BachataS4/app/src/main/assets/vortek/libvulkan_vortek.so
-          key: ggps4-native-v1-${{ hashFiles('runtime/**', 'android/BachataS4/core/runtime/src/main/cpp/**', 'android/BachataS4/app/src/main/cpp/**') }}
+          key: ggps4-native-v1-${{ hashFiles('runtime/scripts/**', 'runtime/patches/**', 'android/BachataS4/core/runtime/src/main/cpp/**', 'android/BachataS4/app/src/main/cpp/**') }}
 
       - name: Install Cross-Compilers & Vulkan Headers
         if: steps.cache-native.outputs.cache-hit != 'true'
