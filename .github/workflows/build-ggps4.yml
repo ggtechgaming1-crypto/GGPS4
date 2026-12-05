@@ -38,7 +38,7 @@ jobs:
             android/BachataS4/core/runtime/src/main/jniLibs/arm64-v8a
             android/BachataS4/app/src/main/jniLibs/arm64-v8a
             android/BachataS4/app/src/main/assets/vortek/libvulkan_vortek.so
-          key: ggps4-native-v2-${{ hashFiles('runtime/scripts/**', 'runtime/patches/**', 'android/BachataS4/core/runtime/src/main/cpp/**', 'android/BachataS4/app/src/main/cpp/**') }}
+          key: ggps4-native-v3-${{ hashFiles('runtime/scripts/**', 'runtime/patches/**', 'android/BachataS4/core/runtime/src/main/cpp/**', 'android/BachataS4/app/src/main/cpp/**') }}
 
       - name: Install Cross-Compilers & Vulkan Headers
         if: steps.cache-native.outputs.cache-hit != 'true'
@@ -207,7 +207,7 @@ jobs:
               if f.name == "vk_context.c" and "VK_EXT_vertex_input_dynamic_state" not in s:
                   m = re.search(r"static\s+bool\s+isExtensionSupported\([^)]*\)\s*\{", s)
                   if m:
-                      guard = "\n    if (strcmp(extensionName, \"VK_EXT_vertex_input_dynamic_state\") == 0 || strcmp(extensionName, \"VK_EXT_extended_dynamic_state3\") == 0 || strcmp(extensionName, \"VK_EXT_graphics_pipeline_library\") == 0 || strcmp(extensionName, \"VK_EXT_shader_object\") == 0) return false;"
+                      guard = "\n    if (strcmp(extensionName, \"VK_EXT_vertex_input_dynamic_state\") == 0 || strcmp(extensionName, \"VK_EXT_extended_dynamic_state3\") == 0 || strcmp(extensionName, \"VK_EXT_graphics_pipeline_library\") == 0 || strcmp(extensionName, \"VK_EXT_shader_object\") == 0 || strcmp(extensionName, \"VK_KHR_push_descriptor\") == 0) return false;"
                       s = s[:m.end()] + guard + s[m.end():]
                       f.write_text(s, encoding="utf-8")
                       print("[PATCHED] Filtered untransported extensions in", f.name)
