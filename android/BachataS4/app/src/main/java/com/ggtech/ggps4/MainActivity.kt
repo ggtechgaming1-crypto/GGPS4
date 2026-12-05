@@ -97,20 +97,9 @@ private fun resolveTreeUriToPath(uri: Uri): String? {
 }
 
 class MainActivity : ComponentActivity() {
+
     
-    private val pkgPickerLauncher = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-    ) { uri: android.net.Uri? ->
-        if (uri != null) {
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: Exception) {}
-            importPkgFromUri(uri)
-        }
-    }
+    private lateinit var pkgPickerLauncher: androidx.activity.result.ActivityResultLauncher<Array<String>>
 
     private fun importPkgFromUri(uri: android.net.Uri) {
         Thread {
@@ -138,6 +127,19 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        pkgPickerLauncher = registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+        ) { uri: android.net.Uri? ->
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+                importPkgFromUri(uri)
+            }
+        }
         RuntimeEngine.ensureStoragePermission(this)
         super.onCreate(savedInstanceState)
         setContent {
@@ -167,8 +169,7 @@ fun Ggps4Screen() {
     var turnipName by remember { mutableStateOf(RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "None Imported") }
     var statusText by remember {
         mutableStateOf(
-            if (runtimeInstalled) "Runtime Ready"
-        )
+            if (runtimeInstalled) "Runtime Ready" else "Runtime Ready" )
     }
 
     // Separate Game Folder & Patch Folder states
@@ -1568,7 +1569,7 @@ fun Ggps4Screen() {
                                     }) { Text("Save .txt", color = AccentGold) }
                                     TextButton(onClick = { showFullCrashLog = false }) { Text("Close", color = TextMuted) }
 
-            Button(onClick = { pkgPickerLauncher.launch(arrayOf("*/*")) }) {
+            Button(onClick = { (context as? MainActivity)?.pkgPickerLauncher?.launch(arrayOf("*/*")) }) {
                 Text("Import PKG")
             }
 
