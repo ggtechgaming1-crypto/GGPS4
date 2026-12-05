@@ -973,18 +973,24 @@ fun Ggps4Screen() {
                         .background(CardElevated, RoundedCornerShape(20.dp))
                         .border(1.dp, BorderGold, RoundedCornerShape(20.dp))
                         .clickable {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-                                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                                intent.data = Uri.parse("package:${context.packageName}")
-                                context.startActivity(intent)
-                            } else {
-                                turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "None Imported"
-                                games = SfoParser.scanGames(File(gamesDirPath))
-                            }
+                            turnipName = RuntimeEngine.getInstalledTurnipDriver(context)?.name ?: "None Imported"
+                            games = SfoParser.scanGames(File(gamesDirPath))
                         }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text("↻ Refresh", color = AccentGold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .background(CardCrimson, RoundedCornerShape(8.dp))
+                        .border(1.dp, BorderGold, RoundedCornerShape(8.dp))
+                        .clickable {
+                            (context as? MainActivity)?.pkgPickerLauncher?.launch(arrayOf("*/*"))
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("+ Import PKG", color = AccentGold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -1569,9 +1575,6 @@ fun Ggps4Screen() {
                                     }) { Text("Save .txt", color = AccentGold) }
                                     TextButton(onClick = { showFullCrashLog = false }) { Text("Close", color = TextMuted) }
 
-            Button(onClick = { (context as? MainActivity)?.pkgPickerLauncher?.launch(arrayOf("*/*")) }) {
-                Text("Import PKG")
-            }
 
                                 }
                             }
