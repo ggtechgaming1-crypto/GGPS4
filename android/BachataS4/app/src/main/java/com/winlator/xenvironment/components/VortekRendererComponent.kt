@@ -215,6 +215,7 @@ class VortekRendererComponent(
                     HardwareBuffer.USAGE_CPU_READ_OFTEN
                 val hb = HardwareBuffer.create(w, h, HardwareBuffer.RGBA_8888, 1, usage)
                 windowBuffers[windowId] = hb
+                onLog("[Vortek] AHB created win=$windowId (${w}x${h})")
                 nativeGetHardwareBufferPtr(hb)
             } catch (t: Throwable) {
                 onLog("[Vortek] getWindowHardwareBuffer error: ${t.message}")
@@ -224,12 +225,22 @@ class VortekRendererComponent(
     }
 
     @Suppress("unused")
+    private var presentCount = 0
+
     fun updateWindowContent(windowId: Int) {
+        presentCount++
+        if (presentCount <= 3) onLog("[Vortek] updateWindowContent #$presentCount win=$windowId")
         val swBmp = synchronized(bufferLock) {
             try {
-                val hb = windowBuffers[windowId] ?: return
+                val hb = windowBuffers[windowId] ?: run {
+                    if (presentCount <= 3) onLog("[Vortek] updateWindowContent: no AHB for win=$windowId")
+                    return
+                }
                 if (hb.isClosed) return
-                val hwBmp = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB)) ?: return
+                val hwBmp = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB)) ?: run {
+                    if (presentCount <= 3) onLog("[Vortek] wrapHardwareBuffer returned null")
+                    return
+                }
                 val copy = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
                 hwBmp.recycle()
                 copy
