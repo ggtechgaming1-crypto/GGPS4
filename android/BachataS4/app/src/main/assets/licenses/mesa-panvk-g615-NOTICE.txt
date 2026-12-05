@@ -1,0 +1,34 @@
+Bundled Mesa PanVK V4 universal Kbase JM+CSF package (4.0.0 release)
+====================================================================
+
+Source reference: https://github.com/zenithblue-oss/panvk-kbase-android
+Upstream release: panvk-kbase-v26.3.1 (series sha256:374b7b830111a848515d3e0ec41a60b902bc57938deb420ecea7de8a03f58ecd)
+Build layer revision: 3c82008657f3edd44cc5fbed4c2f80f8a29c90fc
+G720 CSF implementation reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
+JM v9 research reference: https://github.com/Noysz/panvk-g99-jm
+Mesa source: https://gitlab.freedesktop.org/mesa/mesa
+Mesa revision: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Bachata patches: runtime/patches/panvk-v4 (applied in order on the upstream series)
+Composed source series: sha256:7d419ea5e26fa0b7f30407634eb2fc7273d02d6b0faefd04e10ec52a8a050e60
+
+Bundled PanVK V4 archive:
+Bachata-PanVK-V4-glibc.zip
+Archive SHA-256: ee6e4804ce5c8d293cadc59f2847803b42f1c0f87090c9cfb72ae2ed71561c5c
+Library SHA-256: 848067fd4c79f72f7517b26d08fa08aae84fe308e44840dafd806171f1bede53
+Pre-strip library SHA-256: fc7e81785035f5e28149571a26070aa752659353e3560ee55c73f76372b610a2
+
+The library contains PanVK JM v6/v7/v9 and CSF v10-v14 source paths. It was
+stripped with llvm-strip --strip-unneeded and the recorded section removals in
+BACHATA-DISTRIBUTION.json. The exact package hashes are pinned in
+runtime/locks/panvk-universal-v4-glibc.lock.json. V4 is not device qualified
+yet. The previous V3 and V2 bundles remain in source history for rollback.
+
+Mesa components retain their upstream licenses, predominantly MIT/X11 with
+Khronos portions. Individual source-file notices remain authoritative:
+https://gitlab.freedesktop.org/mesa/mesa/-/tree/5a07217f034b3e50d8c7c7794f97a2df1742613b/licenses
+
+The upstream release project's NOTICE and license texts are preserved in
+licenses/panvk-kbase/. Arm/Linux Kbase UAPI headers retain GPL-2.0 WITH
+Linux-syscall-note; the syscall exception permits ordinary userspace use
+without changing the userspace driver's license. No upstream code is
+relicensed by Bachata.

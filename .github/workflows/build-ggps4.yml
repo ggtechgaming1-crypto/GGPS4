@@ -278,6 +278,7 @@ jobs:
             -w /workspace \
             debian:trixie \
             bash -euo pipefail -c '
+              git config --global --add safe.directory "*"
               bash runtime/scripts/install-debian-runtime-deps.sh
               bash runtime/scripts/build-shadps4-arm64.sh
               aarch64-linux-gnu-strip --strip-unneeded runtime/build/shadps4-arm64/shadps4
@@ -286,6 +287,15 @@ jobs:
               sha256sum runtime/build/shadps4-arm64/shadps4 | awk "{print \$1}" > android/BachataS4/app/src/main/assets/shadps4/shadps4.sha256
               ls -lh android/BachataS4/app/src/main/assets/shadps4/
             '
+
+      - name: Reassemble BachataS4 runtime.zip
+        run: |
+          cd android/BachataS4/app/src/main/assets/runtime
+          if ls runtime.zip.part* 1>/dev/null 2>&1; then
+            cat runtime.zip.part* > runtime.zip
+            rm -f runtime.zip.part*
+            ls -lh runtime.zip
+          fi
 
       - name: Generate CriticalNative Compile-Only Stub
         run: |
