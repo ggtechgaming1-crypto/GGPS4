@@ -362,7 +362,16 @@ public:
 
     /// Returns the maximum number of push descriptors.
     u32 MaxPushDescriptors() const {
-        return push_descriptor_props.maxPushDescriptors;
+        // Bachata-S4: MUST stay consistent with IsPushDescriptorSupported().
+        // The Vortek server filters VK_KHR_push_descriptor out of
+        // vkEnumerateDeviceExtensionProperties, but vkGetPhysicalDeviceProperties2
+        // is forwarded unfiltered to the real driver, which still fills
+        // VkPhysicalDevicePushDescriptorPropertiesKHR (32 on Adreno/Turnip).
+        // A non-zero value here made vk_graphics_pipeline.cpp and
+        // vk_compute_pipeline.cpp select ePushDescriptorKHR layouts and call
+        // vkCmdPushDescriptorSetKHR, whose dispatcher entry is null because the
+        // extension is never advertised -> SIGSEGV and permanent 0 FPS.
+        return IsPushDescriptorSupported() ? push_descriptor_props.maxPushDescriptors : 0u;
     }
 
     /// Returns true if VK_KHR_push_descriptor is supported. When false, the renderer
