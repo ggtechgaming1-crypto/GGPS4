@@ -485,10 +485,7 @@ object RuntimeEngine {
             "--library-path",
             hostLibDir
         )
-        if (seccompShim.exists()) {
-            cmd.add("--preload")
-            cmd.add(seccompShim.absolutePath)
-        }
+        // seccompShim disabled for Native ARM64 + FEX
         cmd.add(shadps4Bin.absolutePath)
         cmd.add(game.ebootFile.absolutePath)
 
