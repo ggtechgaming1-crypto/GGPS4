@@ -33,7 +33,7 @@ object RuntimeEngine {
 
     fun isRuntimeInstalled(context: Context): Boolean {
         val root = getRuntimeDir(context)
-        return File(root, "host/box64").exists() && File(root, "bin/shadps4").exists()
+        return File(root, "bin/shadps4").exists()
     }
 
             data class ResolutionOption(val label: String, val width: Int, val height: Int)
@@ -238,8 +238,7 @@ object RuntimeEngine {
     private fun patchHostSeccompSyscalls(runtimeRoot: File): String {
         val targets = listOf(
             File(runtimeRoot, "host/libc.so.6"),
-            File(runtimeRoot, "host/ld-linux-aarch64.so.1"),
-            File(runtimeRoot, "host/box64")
+            File(runtimeRoot, "host/ld-linux-aarch64.so.1")
         )
         val blockedMovs = setOf(
             0xd2800b88.toInt(),
@@ -410,14 +409,13 @@ object RuntimeEngine {
         val installedTurnip = getInstalledTurnipDriver(context)
         val turnipDriver = if (getDriverMode(context) == "turnip") installedTurnip else null
 
-        val box64Bin = File(runtimeRoot, "host/box64")
         val shadps4Bin = File(runtimeRoot, "bin/shadps4")
         val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
         val hostLoader = File(nativeLibDir, "libbachata_host_loader.so")
         val seccompShim = File(nativeLibDir, "libggps4_seccomp.so")
 
-        if (!box64Bin.exists() || !shadps4Bin.exists()) {
-            onLog("[ERROR] Missing host/box64 or bin/shadps4. Import runtime.zip first.")
+        if (!shadps4Bin.exists()) {
+            onLog("[ERROR] Missing bin/shadps4. Import runtime.zip first.")
             onExit(-1)
             return
         }
@@ -427,7 +425,6 @@ object RuntimeEngine {
             return
         }
 
-        box64Bin.setExecutable(true, false)
         shadps4Bin.setExecutable(true, false)
 
         val res = getSavedResolution(context)
@@ -465,7 +462,6 @@ object RuntimeEngine {
             cmd.add("--preload")
             cmd.add(seccompShim.absolutePath)
         }
-        cmd.add(box64Bin.absolutePath)
         cmd.add(shadps4Bin.absolutePath)
         cmd.add(game.ebootFile.absolutePath)
 
@@ -522,21 +518,10 @@ object RuntimeEngine {
                 env["GGPS4_RUNTIME_ROOT"] = runtimeRoot.absolutePath
                 env["XDG_RUNTIME_DIR"] = File(runtimeRoot, "tmp").apply { mkdirs() }.absolutePath
                 env["SSL_CERT_FILE"] = File(runtimeRoot, "etc/ssl/certs/ca-certificates.crt").absolutePath
-                env["BOX64_LD_LIBRARY_PATH"] = x64LibDirs
                 val runtimeBinPath = File(runtimeRoot, "bin").absolutePath
-                env["BOX64_PATH"] = runtimeBinPath
                 env["PATH"] = "$runtimeBinPath:${System.getenv("PATH") ?: "/system/bin"}"
-                env["BOX64_LOG"] = "1"
-                env["BOX64_NOBANNER"] = "0"
-                env["BOX64_DYNAREC"] = "1"
                 val gameCfg = GameConfigManager.loadConfig(context, game.titleId)
                 GameConfigManager.applyConfigToShadPs4(context, runtimeRoot, game.titleId)
-                env["BOX64_DYNAREC_SAFEFLAGS"] = gameCfg.box64SafeFlags.toString()
-                env["BOX64_DYNAREC_STRONGMEM"] = gameCfg.box64StrongMem.toString()
-                env["BOX64_DYNAREC_BIGBLOCK"] = gameCfg.box64BigBlock.toString()
-                env["BOX64_DYNAREC_CALLRET"] = "0"
-                env["BOX64_DYNAREC_FORWARD"] = gameCfg.box64Forward.toString()
-                env["BOX64_VULKAN"] = "1"
                 env["DISPLAY"] = x11Display
                 env["SDL_VIDEODRIVER"] = "x11"
                 env["XDG_SESSION_TYPE"] = "x11"
